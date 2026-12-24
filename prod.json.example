@@ -12,9 +12,8 @@
     "pegado aqui es el error que deja la app sin conectar, porque ese puerto",
     "es el del contenedor, no el del borde.",
     "",
-    "Sin barra final: Env.apiV1BaseUrl concatena '/api/v1' y una barra de mas",
-    "produce '//api/v1', que el servidor responde 404."
+    "Sin barra final. Se elige al compilar: un APK sabe contra que servidor habla",
+    "desde que se arma."
   ],
-  "API_BASE_URL": "https://TU-SERVICIO-production.up.railway.app",
-  "APP_ENV": "prod"
+  "API_BASE_URL": "https://TU-SERVICIO-production.up.railway.app"
 }

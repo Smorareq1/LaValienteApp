@@ -1,55 +1,18 @@
-# Miscellaneous
-*.class
-*.log
-*.pyc
-*.swp
+# Sistema y editores
 .DS_Store
-.atom/
-.build/
-.buildlog/
-.history
-.svn/
-.swiftpm/
-migrate_working_dir/
-
-# IntelliJ related
+*.log
 *.iml
-*.ipr
-*.iws
 .idea/
-
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
-
-# Flutter/Dart/Pub related
-**/doc/api/
-**/ios/Flutter/.last_build_id
-.dart_tool/
-.flutter-plugins-dependencies
-.pub-cache/
-.pub/
-/build/
-/coverage/
-
-# Symbolication related
-app.*.symbols
-
-# Obfuscation related
-app.*.map.json
-
-# Android Studio will place build artifacts here
-/android/app/debug
-/android/app/profile
-/android/app/release
-
-#Claude
 .claude/
 
-# Direccion del backend, por entorno. Fuera del repositorio porque es publico:
+# Dirección del backend, por entorno. Fuera del repositorio porque es público:
 # una URL de dev tunnel deja el backend de desarrollo al alcance de cualquiera
-# que la lea, y la de produccion es la que atiende al negocio.
+# que la lea, y la de producción es la que atiende al negocio.
 # Las plantillas versionadas son dev.json.example y prod.json.example.
 /dev.json
 /prod.json
+
+# Firma de publicación: nunca aquí.
+*.jks
+*.keystore
+keystore.properties
