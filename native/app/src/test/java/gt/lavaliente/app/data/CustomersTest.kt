@@ -31,4 +31,12 @@ class CustomersTest {
         assertEquals(listOf("Elena Caal"), found("elena"))
         assertEquals(listOf("Marta González", "Elena Caal"), found(""))
     }
+
+    @Test
+    fun `se avisa si ya hay alguien con el mismo nombre, sin contar a los archivados`() {
+        assertEquals("Marta González", Customers.namesake(all, " marta GONZALEZ ")?.fullName)
+        assertEquals(null, Customers.namesake(all, "Marta"))
+        assertEquals(null, Customers.namesake(all, "Elena Pop"))
+        assertEquals(null, Customers.namesake(all, ""))
+    }
 }

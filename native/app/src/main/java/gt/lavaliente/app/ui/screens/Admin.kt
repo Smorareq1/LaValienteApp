@@ -751,6 +751,6 @@ fun DevicesScreen() {
                 version++
                 notices.say("Teléfono dado de baja.")
             }
-        }, { revoking = null })
+        }, { revoking = null }, icon = R.drawable.f_celular)
     }
 }

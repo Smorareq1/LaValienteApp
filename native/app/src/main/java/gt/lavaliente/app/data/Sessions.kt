@@ -7,6 +7,7 @@ import gt.lavaliente.app.data.net.JSON
 import gt.lavaliente.app.data.net.Offline
 import gt.lavaliente.app.data.net.Problem
 import gt.lavaliente.app.data.net.Refused
+import gt.lavaliente.app.data.net.WrongPassword
 import gt.lavaliente.app.data.net.str
 import gt.lavaliente.app.data.net.strings
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +36,9 @@ data class Profile(
 
 sealed interface Session {
     data object Starting : Session
-    data class SignedOut(val username: String? = null, val notice: String? = null) : Session
+
+    /** [username]: a quién se le pide entrar. [remembered]: su contraseña está guardada aquí y no hay que escribirla. */
+    data class SignedOut(val username: String? = null, val remembered: Boolean = false, val notice: String? = null) : Session
     data class Active(val profile: Profile) : Session
 }
 
@@ -45,6 +48,9 @@ sealed interface Session {
  * Una vez adentro, se sigue adentro aunque no haya señal. Si alguien sale y
  * quiere volver a entrar sin internet, se compara contra la huella de la última
  * contraseña que el servidor aceptó en este mismo teléfono, por un mes a lo más.
+ *
+ * Con «Recordarme» se guarda además la contraseña, cifrada, para volver a entrar
+ * con un toque. Es de una sola persona por teléfono, y nunca sale a la pantalla.
  */
 class Sessions(private val vault: Vault, private val api: Api) {
     private val state = MutableStateFlow<Session>(Session.Starting)
@@ -61,18 +67,21 @@ class Sessions(private val vault: Vault, private val api: Api) {
             val username = profile?.username
             if (pending == null) {
                 vault.remove(PROFILE)
-                state.value = Session.SignedOut(username, "Por seguridad, escribí tu contraseña otra vez. No se perdió nada.")
+                val out = signedOut(username)
+                state.value = out.copy(notice = "Por seguridad, ${if (out.remembered) "tocá Entrar" else "escribí tu contraseña"} otra vez. No se perdió nada.")
             }
         }
     }
 
     fun restore() {
         val saved = vault.get(PROFILE)?.let { runCatching { JSON.decodeFromString<Profile>(it) }.getOrNull() }
-        state.value = if (saved != null && api.signedIn) Session.Active(saved) else Session.SignedOut(vault.get(LAST))
+        state.value = if (saved != null && api.signedIn) Session.Active(saved) else signedOut()
     }
 
-    suspend fun signIn(identifier: String, password: String) {
+    /** [typed]: la contraseña escrita, o `null` para usar la guardada. [keep]: «Recordarme». */
+    suspend fun signIn(identifier: String, typed: String?, keep: Boolean) {
         val name = identifier.trim().lowercase()
+        val password = typed ?: kept()?.takeIf { it.name == name }?.password ?: throw Problem("Escribí tu contraseña.")
         val profile = try {
             profileOf(api.signIn(name, password))
         } catch (error: Offline) {
@@ -80,12 +89,17 @@ class Sessions(private val vault: Vault, private val api: Api) {
         } catch (error: Refused) {
             if (error.status == 401) {
                 vault.remove(verifierKey(name))
-                throw Problem("El usuario o la contraseña no coinciden.")
+                if (kept()?.let { it.name == name && it.password == password } == true) forget()
+                throw WrongPassword()
             }
             throw error
         }
         if (api.signedIn) remember(name, password, profile)
-        vault.put(LAST, profile.username)
+        if (keep) {
+            vault.put(KEPT, JSON.encodeToString(Kept.serializer(), Kept(name, profile.username, password)))
+        } else if (kept()?.username == profile.username) {
+            forget()
+        }
         state.value = Session.Active(profile)
     }
 
@@ -100,7 +114,8 @@ class Sessions(private val vault: Vault, private val api: Api) {
         } catch (error: Refused) {
             pending = null
             vault.remove(PROFILE, verifierKey(name))
-            state.value = Session.SignedOut(name, "La contraseña cambió. Escribí la nueva para seguir.")
+            if (kept()?.name == name) forget()
+            state.value = Session.SignedOut(profile?.username ?: name, notice = "La contraseña cambió. Escribí la nueva para seguir.")
             throw error
         }
     }
@@ -114,12 +129,31 @@ class Sessions(private val vault: Vault, private val api: Api) {
         }
     }
 
-    suspend fun signOut(notice: String? = null) {
-        val username = profile?.username
+    suspend fun signOut() {
         pending = null
         vault.remove(PROFILE)
         api.signOut()
-        state.value = Session.SignedOut(username, notice)
+        state.value = signedOut()
+    }
+
+    /** Dieron de baja el teléfono: se va también la contraseña guardada. */
+    suspend fun revoked() {
+        forget()
+        signOut()
+        state.value = Session.SignedOut(notice = "Este teléfono fue dado de baja. Hablá con el administrador.")
+    }
+
+    /** Si a quien está adentro se le va a pedir la contraseña al volver. */
+    val remembersMe: Boolean get() = profile.let { it != null && kept()?.username == it.username }
+
+    fun forget() = vault.remove(KEPT)
+
+    private fun kept(): Kept? = vault.get(KEPT)?.let { runCatching { JSON.decodeFromString<Kept>(it) }.getOrNull() }
+
+    /** La entrada para [username], o para quien pidió que lo recordaran. */
+    private fun signedOut(username: String? = null): Session.SignedOut {
+        val kept = kept()?.takeIf { username == null || it.username == username }
+        return Session.SignedOut(kept?.name ?: username, remembered = kept != null)
     }
 
     private suspend fun remember(name: String, password: String, profile: Profile) {
@@ -137,7 +171,7 @@ class Sessions(private val vault: Vault, private val api: Api) {
             ?: return@withContext null
         if (System.currentTimeMillis() - saved.at > OFFLINE_DAYS * 86_400_000L) return@withContext null
         val same = MessageDigest.isEqual(hash(password, decode(saved.salt)), decode(saved.hash))
-        if (!same) throw Problem("El usuario o la contraseña no coinciden.")
+        if (!same) throw WrongPassword()
         pending = name to password
         saved.profile
     }
@@ -152,9 +186,13 @@ class Sessions(private val vault: Vault, private val api: Api) {
     @Serializable
     private data class Verifier(val salt: String, val hash: String, val at: Long, val profile: Profile)
 
+    /** [name]: como lo escribió al entrar, que puede no ser su [username]. */
+    @Serializable
+    private data class Kept(val name: String, val username: String, val password: String)
+
     private companion object {
         const val PROFILE = "profile"
-        const val LAST = "last_user"
+        const val KEPT = "remembered"
         const val OFFLINE_DAYS = 30
         fun verifierKey(name: String) = "offline_$name"
         fun profileOf(json: JsonObject) = Profile(

@@ -8,3 +8,6 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
+
+# Usuarios y contraseñas para probar: a la mano junto a la llave, pero solo en esta computadora.
+usuarios-de-prueba.md

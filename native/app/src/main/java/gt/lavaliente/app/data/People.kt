@@ -2,6 +2,7 @@ package gt.lavaliente.app.data
 
 import gt.lavaliente.app.core.Cents
 import gt.lavaliente.app.core.Days
+import gt.lavaliente.app.core.normalized
 import gt.lavaliente.app.core.properName
 import gt.lavaliente.app.data.db.AppDb
 import gt.lavaliente.app.data.db.Attendance
@@ -67,6 +68,12 @@ class Customers(private val db: AppDb, private val store: Store, scope: Coroutin
     }
 
     companion object {
+        /** Quien ya está registrado con ese mismo nombre, escrito como sea. */
+        fun namesake(everyone: List<Customer>, name: String): Customer? {
+            val key = normalized(name)
+            return if (key.length < 2) null else everyone.firstOrNull { it.isActive && normalized(it.fullName) == key }
+        }
+
         /** Cada palabra tecleada tiene que estar: "mar gon" encuentra a Marta González. Los archivados ya no salen. */
         fun filter(everyone: List<Customer>, normalizedText: String): List<Customer> {
             val all = everyone.filter { it.isActive }

@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 /** A dónde se puede ir. */
 @Serializable data object MainRoute
-@Serializable data object FindRoute
+@Serializable data class FindRoute(val text: String = "")
 @Serializable data class ReceiveRoute(val ticketId: String? = null, val customerId: String? = null)
 @Serializable data object DeliverRoute
 @Serializable data class HandRoute(val ticketId: String)
@@ -15,7 +15,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object ClosuresRoute
 @Serializable data object CustomersRoute
 @Serializable data class CustomerRoute(val customerId: String)
-@Serializable data class CustomerEditRoute(val customerId: String? = null)
+@Serializable data class CustomerEditRoute(val customerId: String? = null, val name: String = "")
 @Serializable data object DebtsRoute
 @Serializable data object ForgottenRoute
 @Serializable data object ShelfRoute

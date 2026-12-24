@@ -27,6 +27,21 @@ class Prefs(context: Context) {
         get() = prefs.getString("orden_prendas", null)
         set(value) = prefs.edit { putString("orden_prendas", value) }
 
+    /** La última versión que ofreció el servidor, para avisar aunque no haya señal. */
+    var release: String?
+        get() = prefs.getString("version_nueva", null)
+        set(value) = prefs.edit { putString("version_nueva", value) }
+
+    /** Cuándo se tocó «Actualizar», por si Android cierra la app al dar el permiso. */
+    var updateWantedAt: Long
+        get() = prefs.getLong("actualizar", 0)
+        set(value) = prefs.edit(commit = true) { putLong("actualizar", value) }
+
+    /** Con qué versión se abrió la última vez. */
+    var lastVersion: Int
+        get() = prefs.getInt("version_vista", 0)
+        set(value) = prefs.edit { putInt("version_vista", value) }
+
     /** Boletas a las que ya se les avisó que su ropa está lista: id → cuándo. */
     fun notifiedAt(ticketId: String): Long? = prefs.getLong("aviso_$ticketId", 0).takeIf { it > 0 }
     fun markNotified(ticketId: String) {

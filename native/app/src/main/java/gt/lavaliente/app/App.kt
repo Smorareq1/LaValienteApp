@@ -19,6 +19,7 @@ import gt.lavaliente.app.data.Sessions
 import gt.lavaliente.app.data.Staff
 import gt.lavaliente.app.data.Tickets
 import gt.lavaliente.app.data.Till
+import gt.lavaliente.app.data.Updates
 import gt.lavaliente.app.data.Vault
 import gt.lavaliente.app.data.db.AppDb
 import gt.lavaliente.app.data.net.Api
@@ -70,6 +71,7 @@ class Container(private val app: Application) {
     private val vault by lazy { Vault(app) }
     val api by lazy { Api(BuildConfig.API_BASE_URL, VaultTokens(vault)) }
     val sessions by lazy { Sessions(vault, api) }
+    val updates by lazy { Updates(app, api, prefs, scope) }
 
     private val coreState = MutableStateFlow<Core?>(null)
     val core: StateFlow<Core?> = coreState
@@ -80,6 +82,7 @@ class Container(private val app: Application) {
     fun start() {
         scope.launch(Dispatchers.IO) {
             sessions.restore()
+            if (updates.settle()) notices.say("La app quedó actualizada.")
             val db = AppDb.open(app, vault)
             var engine: SyncEngine? = null
             val store = Store(db, FeedWriter()) { engine?.poke() }
@@ -118,6 +121,7 @@ class Container(private val app: Application) {
             override fun onStart(owner: LifecycleOwner) {
                 sync.foreground.value = true
                 sync.poke()
+                scope.launch { updates.checkQuietly() }
                 scope.launch { runCatching { if (sessions.profile != null && api.signedIn) sessions.refreshProfile() } }
             }
 

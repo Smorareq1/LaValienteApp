@@ -61,7 +61,8 @@ class FeedWriter {
         else -> id
     }
 
-    fun apply(sql: SupportSQLiteDatabase, entity: String, id: String, version: Int, deleted: Boolean, data: JsonObject) {
+    /** [whole]: se está bajando todo desde cero y vale lo del servidor, aunque su versión sea menor (se restauró una copia). */
+    fun apply(sql: SupportSQLiteDatabase, entity: String, id: String, version: Int, deleted: Boolean, data: JsonObject, whole: Boolean = false) {
         val table = tableOf(entity)
         val columns = columns(sql, table)
         if (columns.isEmpty()) return // una entidad que esta versión no conoce
@@ -69,7 +70,7 @@ class FeedWriter {
             sql.execSQL("DELETE FROM `$table` WHERE id = ?", arrayOf<Any?>(id))
             return
         }
-        if (version < (currentVersion(sql, table, id) ?: 0)) return
+        if (!whole && version < (currentVersion(sql, table, id) ?: 0)) return
 
         // Las líneas capturadas aquí nacieron sin id del servidor. Cuando llegan
         // las suyas, las de aquí ya cumplieron y se retiran.
@@ -92,6 +93,29 @@ class FeedWriter {
             row["searchKey"] = searchKey(data.str("full_name").orEmpty(), data.str("phone"))
         }
         upsert(sql, table, row)
+    }
+
+    /**
+     * Quita lo que el servidor ya no tiene, después de bajarlo todo desde cero.
+     *
+     * Lo que nació aquí y no ha subido (`version = 0`) y lo que tiene algo por
+     * subir se queda como está.
+     */
+    fun sweep(sql: SupportSQLiteDatabase, seen: Map<String, Set<String>>, busy: Set<String>) {
+        val tables = sql.query("SELECT name FROM sqlite_master WHERE type = 'table'").use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+        for (table in tables - LOCAL_ONLY) {
+            val columns = columns(sql, table)
+            if ("id" !in columns || "version" !in columns) continue
+            val root = when (table) {
+                "order_garment", "order_charge", "order_discount", "order_payment" -> "orderId"
+                "supply_sale_item" -> "saleId"
+                else -> "id"
+            }
+            val rows = sql.query("SELECT id, `$root` FROM `$table` WHERE version > 0").use { c ->
+                buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
+            }
+            leftovers(rows, seen[table].orEmpty(), busy).forEach { sql.execSQL("DELETE FROM `$table` WHERE id = ?", arrayOf<Any?>(it)) }
+        }
     }
 
     fun upsert(sql: SupportSQLiteDatabase, table: String, row: Map<String, Any?>) {
@@ -119,6 +143,12 @@ class FeedWriter {
     }
 
     companion object {
+        private val LOCAL_ONLY = setOf("outbox", "deferred_change", "kv")
+
+        /** De las filas (id, a qué pertenece), las que el servidor no mandó y nadie está usando. */
+        fun leftovers(rows: List<Pair<String, String>>, seen: Set<String>, busy: Set<String>): List<String> =
+            rows.filter { (id, root) -> id !in seen && root !in busy }.map { it.first }
+
         fun searchKey(name: String, phone: String?): String = normalized(name) + " " + digits(phone)
     }
 }

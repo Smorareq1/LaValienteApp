@@ -22,10 +22,13 @@ fun apiBaseUrl(file: String, fallback: String): String {
     return (url ?: fallback).trimEnd('/')
 }
 
-val signing = Properties().apply {
-    val file = rootDir.resolve("keystore.properties")
+fun properties(name: String) = Properties().apply {
+    val file = rootDir.resolve(name)
     if (file.exists()) file.inputStream().use(::load)
 }
+
+val signing = properties("keystore.properties")
+val version = properties("version.properties")
 
 android {
     namespace = "gt.lavaliente.app"
@@ -35,8 +38,8 @@ android {
         applicationId = "gt.lavaliente.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 200
-        versionName = "2.0.0"
+        versionCode = version.getProperty("code").trim().toInt()
+        versionName = version.getProperty("name").trim()
         androidResources.localeFilters += "es"
         ksp { arg("room.schemaLocation", "$projectDir/schemas") }
     }

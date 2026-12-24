@@ -24,6 +24,9 @@ Hace falta JDK 17 o más nuevo y el SDK de Android (plataforma 36).
 
 Las tres conviven en el mismo teléfono.
 
+Los usuarios y contraseñas para probar contra el backend de desarrollo se anotan en
+`usuarios-de-prueba.md`, en esta carpeta y fuera de git.
+
 ### A qué backend se conecta
 
 Lo dicen dos archivos en la raíz, `dev.json` y `prod.json`, que no están en el repositorio porque
@@ -40,25 +43,35 @@ cualquier computadora de la red.
 
 ### La firma
 
-Android solo deja actualizar una app si la versión nueva trae **la misma firma**. Antes de
-repartirla hay que crear una llave y guardarla en un lugar seguro, con copia: si se pierde, hay
-que desinstalar la app de cada teléfono para volver a instalarla.
+Android solo deja actualizar una app si la versión nueva trae **la misma firma**. La llave ya
+existe: `lavaliente.jks` y su contraseña en `keystore.properties`, las dos en esta carpeta y fuera
+de git. **Si se pierde, hay que desinstalar la app de cada teléfono para volver a instalarla**, así
+que tiene que haber dos copias fuera de la computadora.
 
-```bash
-keytool -genkeypair -v -keystore lavaliente.jks -alias lavaliente -keyalg RSA -keysize 4096 -validity 10000
+En una computadora nueva se copian esos dos archivos desde el respaldo. No se crea otra llave. Sin
+ellos, `assembleRelease` firma con la de depuración: sirve para probar, no para repartir.
+
+## Publicar una versión
+
+```powershell
+.\publicar.ps1
 ```
 
-Después se crea `APP/native/keystore.properties` (ignorado por git, igual que el `.jks`):
+Desde la raíz del repositorio. Pregunta qué cambió y pide un usuario administrador; sube el número
+de versión (`version.properties`), compila, firma y manda el archivo al servidor de `prod.json`. A
+los teléfonos les sale «Actualizar» al abrir la app. Después se guarda en git el cambio de
+`version.properties`.
 
-```properties
-storeFile=lavaliente.jks
-storePassword=…
-keyAlias=lavaliente
-keyPassword=…
-```
+- **Primero el backend**, si la versión nueva usa algo que el publicado todavía no tiene.
+- Si falla a medio camino no se publicó nada: se corre otra vez.
+- Un error publicado se corrige publicando otra versión. Android no instala una anterior encima.
+- `-Variante prueba` hace el mismo recorrido con «Valiente Prueba» y el servidor de `dev.json`.
 
-Sin ese archivo, `assembleRelease` firma con la llave de depuración: sirve para probar, no para
-repartir.
+**La primera vez en cada teléfono** no hay botón todavía: se abre `https://<servidor>/app` en el
+teléfono (se puede mandar por WhatsApp), se baja y se instala. Android pregunta si se confía en el
+navegador para instalar; es una sola vez.
+
+El porqué de cada cosa está en el plan 0009 del backend (`docs/plans/0009-actualizar-app/PLAN.md`).
 
 ## Cómo pasar de la app anterior a esta
 
@@ -66,7 +79,8 @@ repartir.
    una entrega, quitar un cobro, pagar un gasto atrasado, contraseña nueva). Lleva una migración:
    `alembic upgrade head`.
 2. En la app anterior, revisar que no quede nada pendiente de subir.
-3. Instalar esta y entrar con el mismo usuario. La primera vez baja todo y necesita internet.
+3. Publicar esta con `publicar.ps1`, abrir el enlace en cada teléfono y entrar con el mismo
+   usuario. La primera vez baja todo y necesita internet.
 4. Usarla unos días con la anterior todavía instalada. Las dos hablan con el mismo sistema.
 5. Quitar la anterior.
 

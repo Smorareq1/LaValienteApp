@@ -18,4 +18,5 @@ internal val FIGURES: Set<Int> = hashSetOf(
     R.drawable.f_nube_off, R.drawable.f_nube_sube, R.drawable.f_olvidada, R.drawable.f_persona_mas, R.drawable.f_personal,
     R.drawable.f_peso, R.drawable.f_porciento, R.drawable.f_promo, R.drawable.f_rayo, R.drawable.f_regreso,
     R.drawable.f_reloj, R.drawable.f_secado, R.drawable.f_suavizante, R.drawable.f_tina,
+    R.drawable.g_mixtos,
 )

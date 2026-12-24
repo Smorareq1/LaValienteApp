@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
                         if (!status.ready) { FirstSyncScreen(); Placed() } else if (warm) { SignedIn(); Placed() }
                     }
                 }
+                UpdatePermission()
                 NoticeBar(notices, Modifier.align(Alignment.BottomCenter))
             }
         }
@@ -142,7 +143,7 @@ class MainActivity : ComponentActivity() {
             popExitTransition = { slideOutHorizontally(tween(200)) { it / 5 } + fadeOut(tween(140)) },
         ) {
             screen<MainRoute>(nav) { MainScreen() }
-            screen<FindRoute>(nav) { FindScreen() }
+            screen<FindRoute>(nav) { FindScreen(it.toRoute<FindRoute>().text) }
             screen<ReceiveRoute>(nav) { entry -> entry.toRoute<ReceiveRoute>().let { ReceiveScreen(it.ticketId, it.customerId) } }
             screen<DeliverRoute>(nav) { DeliverScreen() }
             screen<HandRoute>(nav) { HandScreen(it.toRoute<HandRoute>().ticketId) }
@@ -153,7 +154,7 @@ class MainActivity : ComponentActivity() {
             screen<ClosuresRoute>(nav) { ClosuresScreen() }
             screen<CustomersRoute>(nav) { CustomersScreen() }
             screen<CustomerRoute>(nav) { CustomerScreen(it.toRoute<CustomerRoute>().customerId) }
-            screen<CustomerEditRoute>(nav) { CustomerEditScreen(it.toRoute<CustomerEditRoute>().customerId) }
+            screen<CustomerEditRoute>(nav) { entry -> entry.toRoute<CustomerEditRoute>().let { CustomerEditScreen(it.customerId, it.name) } }
             screen<DebtsRoute>(nav) { DebtsScreen() }
             screen<ForgottenRoute>(nav) { ForgottenScreen() }
             screen<ShelfRoute>(nav) { ShelfScreen() }

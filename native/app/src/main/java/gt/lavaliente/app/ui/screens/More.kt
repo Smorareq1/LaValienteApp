@@ -225,20 +225,29 @@ fun SettingsScreen() {
                 }
             }, Modifier.fillMaxWidth(), icon = R.drawable.ic_refresh, enabled = !status.running)
             Text("Usalo si algo se ve raro o distinto a otro teléfono. No borra nada.", style = Type.Small, color = Tone.Gris)
+            SectionTitle("Versión de la app")
+            val release by container.updates.available.live(container.updates.available.value)
+            when (val new = release) {
+                null -> QuietButton("Buscar actualización", {
+                    notices.attempt { if (container.updates.check() == null) notices.say("Ya tenés la última versión.") }
+                }, Modifier.fillMaxWidth(), icon = R.drawable.f_celular)
+                else -> UpdateNote(new)
+            }
+            Text("Tenés la versión ${BuildConfig.VERSION_NAME}.", style = Type.Small, color = Tone.Gris)
             SectionTitle("Permisos del teléfono")
             QuietButton("Abrir los ajustes de la app", {
                 context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)))
             }, Modifier.fillMaxWidth())
             QuietButton("Salir de mi cuenta", { leaving = true }, Modifier.fillMaxWidth(), Tone.Rojo, R.drawable.ic_logout)
-            Text("Versión ${BuildConfig.VERSION_NAME}", style = Type.Small, color = Tone.Gris)
         }
     }
     if (leaving) {
         Ask(
             "¿Salir de tu cuenta?",
-            if (outbox.isEmpty()) "Para volver a entrar vas a necesitar tu contraseña."
+            if (outbox.isEmpty() && container.sessions.remembersMe) "Este teléfono te recuerda: para volver, solo tocás Entrar."
+            else if (outbox.isEmpty()) "Para volver a entrar vas a necesitar tu contraseña."
             else "Hay ${plural(outbox.size, "cambio")} sin subir. No se pierden, pero no se suben hasta que alguien vuelva a entrar.",
-            "Salir", { notices.attempt { container.sessions.signOut() } }, { leaving = false },
+            "Salir", { notices.attempt { container.sessions.signOut() } }, { leaving = false }, color = Tone.Magenta, icon = R.drawable.f_candado,
         )
     }
 }

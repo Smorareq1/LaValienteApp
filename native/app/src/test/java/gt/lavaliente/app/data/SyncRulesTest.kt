@@ -8,6 +8,7 @@ import gt.lavaliente.app.data.db.chargeLabel
 import gt.lavaliente.app.data.net.spanishReason
 import gt.lavaliente.app.data.net.str
 import gt.lavaliente.app.data.sync.Dispatch
+import gt.lavaliente.app.data.sync.FeedWriter
 import gt.lavaliente.app.data.sync.camel
 import gt.lavaliente.app.data.sync.columnValue
 import gt.lavaliente.app.data.sync.tableOf
@@ -131,6 +132,13 @@ class WordsTest {
         assertEquals("Lavado por peso, 12 libras", chargeLabel("Lavado por peso", 1200))
         assertEquals("2 × Secado 40 min", chargeLabel("Secado — Secado 40 min", 200))
         assertEquals("Spin", chargeLabel("Spin", 100))
+    }
+
+    @Test
+    fun `al bajar todo se quita lo que el servidor ya no tiene, menos lo que falta por subir`() {
+        val pagos = listOf("p1" to "boleta1", "p2" to "boleta2", "p3" to "boleta3")
+        assertEquals(listOf("p2"), FeedWriter.leftovers(pagos, seen = setOf("p1"), busy = setOf("boleta3")))
+        assertEquals(emptyList<String>(), FeedWriter.leftovers(pagos, seen = setOf("p1", "p2", "p3"), busy = emptySet()))
     }
 
     @Test

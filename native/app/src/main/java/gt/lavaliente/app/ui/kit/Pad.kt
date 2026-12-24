@@ -3,6 +3,7 @@ package gt.lavaliente.app.ui.kit
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
@@ -41,13 +42,17 @@ object PadText {
 
 private val KEYS = listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf(".", "0", PadText.BACK))
 
-/** Teclas grandes en su lugar de siempre, sin que el teclado de Android tape nada. */
+/** Teclas grandes en su lugar de siempre, sin que el teclado de Android tape nada. Con [whole], sin punto. */
 @Composable
-fun Pad(text: String, onText: (String) -> Unit, modifier: Modifier = Modifier, key: Dp = 58.dp, maxUnits: Int = 5) {
+fun Pad(text: String, onText: (String) -> Unit, modifier: Modifier = Modifier, key: Dp = 58.dp, maxUnits: Int = 5, whole: Boolean = false) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         KEYS.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { label ->
+                    if (whole && label == ".") {
+                        Spacer(Modifier.weight(1f))
+                        return@forEach
+                    }
                     val erase = label == PadText.BACK
                     Tile(
                         { onText(PadText.press(text, label, maxUnits)) },

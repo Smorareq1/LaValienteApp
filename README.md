@@ -11,8 +11,10 @@ cp dev.json.example dev.json      # la dirección del backend de desarrollo
 cp prod.json.example prod.json    # la del backend de producción
 cd native
 ./gradlew :app:installDebug       # para programar
-./gradlew :app:assembleRelease    # la que se reparte
 ```
+
+Para que una versión llegue a los teléfonos, `.\publicar.ps1`: la compila, la firma y la sube, y a cada
+uno le sale el botón «Actualizar».
 
 `dev.json` y `prod.json` no se versionan: este repositorio es público.
 

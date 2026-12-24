@@ -1,5 +1,6 @@
 package gt.lavaliente.app.ui.screens
 
+import android.content.res.Configuration
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,16 +10,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +59,7 @@ import gt.lavaliente.app.ui.theme.Tone
 import gt.lavaliente.app.ui.theme.Type
 import gt.lavaliente.app.ui.whatsapp
 import java.time.LocalDate
+import java.util.Locale
 
 /** Cuántos días en el estante ya son demasiados. */
 const val FORGOTTEN_DAYS = 15
@@ -202,18 +208,27 @@ fun DayPicker(day: LocalDate, onDay: (LocalDate) -> Unit, modifier: Modifier = M
 @Composable
 fun CalendarSheet(day: LocalDate, onClose: () -> Unit, future: Boolean = false, onDay: (LocalDate) -> Unit) {
     val today = LocalToday.current
-    val state = androidx.compose.material3.rememberDatePickerState(
-        initialSelectedDateMillis = day.toEpochDay() * 86_400_000L,
-        selectableDates = object : androidx.compose.material3.SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long) = future || utcTimeMillis / 86_400_000L <= today.toEpochDay()
-        },
-    )
-    Sheet("Elegí el día", onClose) {
-        androidx.compose.material3.DatePicker(state, title = null, headline = null, showModeToggle = false)
-        BigButton("Usar este día", {
-            state.selectedDateMillis?.let { onDay(LocalDate.ofEpochDay(it / 86_400_000L)) }
-            onClose()
-        })
+    // El calendario habla como el resto de la app, esté como esté el teléfono.
+    val phone = LocalConfiguration.current
+    val spanish = remember(phone) { Configuration(phone).apply { setLocale(Locale.forLanguageTag("es-GT")) } }
+    CompositionLocalProvider(LocalConfiguration provides spanish) {
+        val state = androidx.compose.material3.rememberDatePickerState(
+            initialSelectedDateMillis = day.toEpochDay() * 86_400_000L,
+            selectableDates = object : androidx.compose.material3.SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) = future || utcTimeMillis / 86_400_000L <= today.toEpochDay()
+            },
+        )
+        Sheet("Elegí el día", onClose) {
+            // Pide 360 de ancho: en un teléfono angosto se sale del margen en vez de cortar el sábado.
+            androidx.compose.material3.DatePicker(
+                state, Modifier.requiredWidthIn(min = 360.dp), title = null, headline = null, showModeToggle = false,
+                colors = androidx.compose.material3.DatePickerDefaults.colors(containerColor = Tone.Blanco),
+            )
+            BigButton("Usar este día", {
+                state.selectedDateMillis?.let { onDay(LocalDate.ofEpochDay(it / 86_400_000L)) }
+                onClose()
+            })
+        }
     }
 }
 

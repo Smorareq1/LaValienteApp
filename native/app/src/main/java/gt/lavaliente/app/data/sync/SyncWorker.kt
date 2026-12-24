@@ -19,6 +19,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val container = (applicationContext as App).container
         container.awaitReady()
+        container.updates.checkQuietly()
         if (container.sync.runOnce()) return Result.success()
         return if (runAttemptCount < 8) Result.retry() else Result.success()
     }

@@ -262,7 +262,7 @@ fun TicketScreen(ticketId: String, pay: Boolean = false) {
                     val done = core.tickets.voidPayment(ticket, payment)
                     notices.done("Pago de ${payment.amount.quetzales()} quitado.", done.undo)
                 }
-            }, { voiding = null },
+            }, { voiding = null }, icon = R.drawable.f_monedas,
         )
     }
 }

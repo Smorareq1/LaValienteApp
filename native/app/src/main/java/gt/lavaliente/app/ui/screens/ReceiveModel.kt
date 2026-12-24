@@ -232,6 +232,13 @@ class ReceiveModel(private val core: Core, private val prefs: Prefs, private val
         if (count <= 0) copy(garments = garments - id, garmentNotes = garmentNotes - id) else copy(garments = garments + (id to count))
     }
 
+    /** Una prenda sin cuadro propio: suma a [id], y su nombre queda escrito al lado. */
+    fun otherGarment(id: String, what: String, count: Int) = change {
+        val said = if (count == 1) what else "$count $what"
+        val notes = listOfNotNull(garmentNotes[id], said).joinToString(", ").take(500)
+        copy(garments = garments + (id to ((garments[id] ?: 0) + count).coerceAtMost(999)), garmentNotes = garmentNotes + (id to notes))
+    }
+
     // -- servicios ---------------------------------------------------------------
 
     fun quantityOf(service: ServiceType, option: ServiceOption?): Long =

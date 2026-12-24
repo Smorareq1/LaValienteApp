@@ -2,6 +2,7 @@ package gt.lavaliente.app.data.net
 
 import gt.lavaliente.app.data.Vault
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -17,6 +18,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 
 private val JSON_TYPE = "application/json".toMediaType()
@@ -95,6 +97,34 @@ class Api(
             .addFormDataPart("file", "foto.jpg", bytes.toRequestBody("image/jpeg".toMediaType()))
             .build(),
     )
+
+    /** Para lo que se puede pedir sin haber entrado. */
+    suspend fun getOpen(path: String, vararg query: Pair<String, Any?>): JsonObject = send("GET", path, null, null, query) as JsonObject
+
+    /** Baja un archivo sin haber entrado, avisando cuántos bytes lleva. */
+    suspend fun download(path: String, vararg query: Pair<String, Any?>, into: OutputStream, onBytes: (Long) -> Unit): Unit = withContext(Dispatchers.IO) {
+        val url = root.newBuilder().addPathSegments(path).apply { query.forEach { (k, v) -> addQueryParameter(k, v.toString()) } }.build()
+        // Sin tope de tiempo total: con mala señal, trece megas tardan más de un minuto.
+        val patient = http.newBuilder().callTimeout(0, TimeUnit.SECONDS).build()
+        try {
+            patient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                if (!response.isSuccessful) throw Refused(response.code, detailOf(response.body.string()))
+                val source = response.body.byteStream()
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    ensureActive()
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    into.write(buffer, 0, count)
+                    total += count
+                    onBytes(total)
+                }
+            }
+        } catch (error: IOException) {
+            throw Offline(error)
+        }
+    }
 
     fun url(path: String): String = root.newBuilder().addPathSegments(path.trimStart('/')).build().toString()
 

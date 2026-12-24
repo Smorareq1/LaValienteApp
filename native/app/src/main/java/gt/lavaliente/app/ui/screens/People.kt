@@ -34,6 +34,7 @@ import gt.lavaliente.app.core.friendly
 import gt.lavaliente.app.core.normalized
 import gt.lavaliente.app.core.phoneLabel
 import gt.lavaliente.app.core.plural
+import gt.lavaliente.app.core.properName
 import gt.lavaliente.app.core.quetzales
 import gt.lavaliente.app.data.CustomerDraft
 import gt.lavaliente.app.data.Customers
@@ -65,6 +66,7 @@ import gt.lavaliente.app.ui.kit.Rule
 import gt.lavaliente.app.ui.kit.SearchBox
 import gt.lavaliente.app.ui.kit.SectionTitle
 import gt.lavaliente.app.ui.kit.rememberSpot
+import gt.lavaliente.app.ui.kit.rememberTop
 import gt.lavaliente.app.ui.live
 import gt.lavaliente.app.ui.theme.Tone
 import gt.lavaliente.app.ui.theme.Type
@@ -82,7 +84,8 @@ fun CustomersScreen() {
     Page(
         "Clientes", { nav.back() },
         bottom = if (!access.can("customers.create")) null else ({
-            BigButton("Registrar cliente", { nav.open(CustomerEditRoute()) }, icon = R.drawable.ic_person_add, height = 58.dp)
+            val typed = if (found.isEmpty() && text.any(Char::isLetter)) properName(text) else ""
+            BigButton(if (typed.isEmpty()) "Registrar cliente" else "Registrar a $typed", { nav.open(CustomerEditRoute(name = typed)) }, icon = R.drawable.ic_person_add, height = 58.dp)
         }),
     ) {
         SearchBox(text, { text = it }, "Nombre o teléfono", Modifier.padding(horizontal = Gutter))
@@ -92,7 +95,7 @@ fun CustomersScreen() {
                 if (text.isBlank()) "Se registran solos cuando recibís ropa." else "Probá con el apellido o con el teléfono.",
             )
         } else {
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = Gutter, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.weight(1f), rememberTop(text), PaddingValues(horizontal = Gutter, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(found, key = { it.id }) { PersonRow(it, inShop[it.id] ?: 0) { nav.open(CustomerRoute(it.id)) } }
             }
         }
@@ -179,19 +182,19 @@ fun CustomerScreen(id: String) {
                 nav.back()
                 notices.done("${customer.fullName} quedó en el archivo.", done.undo)
             }
-        }, { archiving = false })
+        }, { archiving = false }, icon = R.drawable.f_cliente)
     }
 }
 
 @Composable
-fun CustomerEditScreen(id: String?) {
+fun CustomerEditScreen(id: String?, typed: String = "") {
     val core = LocalCore.current
     val nav = LocalNav.current
     val notices = LocalNotices.current
     val all by core.customers.all.live(core.customers.all.value)
     val customer = all.firstOrNull { it.id == id }
     var loaded by rememberSaveable { mutableStateOf(id == null) }
-    var name by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf(typed) }
     var phone by rememberSaveable { mutableStateOf("") }
     var nit by rememberSaveable { mutableStateOf("") }
     var address by rememberSaveable { mutableStateOf("") }

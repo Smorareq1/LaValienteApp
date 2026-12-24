@@ -189,10 +189,14 @@ fun Page(
     modifier: Modifier = Modifier,
     trailing: @Composable RowScope.() -> Unit = {},
     bottom: (@Composable ColumnScope.() -> Unit)? = null,
+    /** Lo que va arriba en lugar del título de siempre. */
+    top: (@Composable () -> Unit)? = null,
+    /** Con el teclado abierto en un teléfono chico: lo de abajo se aprieta. */
+    tight: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(modifier.fillMaxSize().background(Tone.Fondo).statusBarsPadding().imePadding()) {
-        Row(
+        if (top != null) top() else Row(
             Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = if (onBack == null) Gutter else 6.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -207,7 +211,7 @@ fun Page(
         if (bottom != null) {
             BottomBar {
                 Column(
-                    Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 14.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = if (tight) 8.dp else 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     content = bottom,
                 )
@@ -572,33 +576,69 @@ fun Loading(modifier: Modifier = Modifier) {
     }
 }
 
-/** Una hoja desde abajo, al alcance del pulgar. */
+/**
+ * Una hoja desde abajo, al alcance del pulgar.
+ *
+ * Arriba, el agua de la marca con la pregunta en grande; debajo, en blanco, con
+ * qué se contesta. Con [icon], la pregunta trae su dibujo en la puerta de la lavadora.
+ */
 @Composable
-fun Sheet(title: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun Sheet(title: String, onClose: () -> Unit, color: Color = Tone.Magenta, @DrawableRes icon: Int? = null, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Tone.Blanco,
         shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
-        dragHandle = {
-            Box(Modifier.padding(top = 12.dp, bottom = 14.dp).size(40.dp, 5.dp).clip(CircleShape).background(Tone.Linea))
-        },
+        dragHandle = null,
     ) {
+        Box(Modifier.fillMaxWidth().background(color)) {
+            Water(Modifier.matchParentSize(), deeper(color), level = 0.74f)
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.padding(top = 9.dp).size(40.dp, 5.dp).clip(CircleShape).background(Tone.Blanco.copy(alpha = 0.55f)))
+                Row(
+                    Modifier.fillMaxWidth().padding(start = Gutter + 2.dp, end = Gutter, top = 9.dp, bottom = if (icon == null) 11.dp else 15.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(title, Modifier.weight(1f).semantics { heading() }, style = Type.Title, color = Tone.Blanco)
+                    if (icon != null) {
+                        Spacer(Modifier.width(14.dp))
+                        Door(icon)
+                    }
+                }
+                // Lo blanco sube con las esquinas redondas por encima del agua.
+                Box(Modifier.fillMaxWidth().height(20.dp).background(Tone.Blanco, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)))
+            }
+        }
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 18.dp).imePadding(),
+            Modifier.fillMaxWidth().background(Tone.Blanco).padding(horizontal = Gutter).padding(bottom = 18.dp).imePadding(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(title, Modifier.semantics { heading() }, style = Type.Title)
             CompositionLocalProvider(LocalOnCard provides true) { content() }
         }
     }
 }
 
+/** La puerta de la lavadora, con un dibujo adentro. */
+@Composable
+fun Door(@DrawableRes icon: Int, modifier: Modifier = Modifier, size: Dp = 76.dp, glass: Color = Tone.Blanco, rim: Color = Tone.Blanco.copy(alpha = 0.45f)) = Box(
+    modifier.size(size).border(1.5.dp, rim, CircleShape).padding(size * 0.09f).clip(CircleShape).background(glass),
+    Alignment.Center,
+) { Glyph(icon, Tone.Magenta, size * 0.5f) }
+
 /** Una pregunta con sus dos respuestas escritas, nunca "Sí / No" a secas. */
 @Composable
-fun Ask(title: String, detail: String?, yes: String, onYes: () -> Unit, onClose: () -> Unit, no: String = "Mejor no", color: Color = Tone.Rojo) {
-    Sheet(title, onClose) {
-        if (detail != null) Text(detail, style = Type.Body, color = Tone.Gris)
+fun Ask(
+    title: String,
+    detail: String?,
+    yes: String,
+    onYes: () -> Unit,
+    onClose: () -> Unit,
+    no: String = "Mejor no",
+    color: Color = Tone.Rojo,
+    @DrawableRes icon: Int = R.drawable.f_basura,
+) {
+    Sheet(title, onClose, color, icon) {
+        if (detail != null) Text(detail, Modifier.padding(horizontal = 2.dp), style = Type.Body)
         BigButton(yes, { onClose(); onYes() }, color = color)
         QuietButton(no, onClose, Modifier.fillMaxWidth())
     }
@@ -662,6 +702,14 @@ fun rememberSpot(ready: Boolean, vararg keys: Any?): LazyListState {
     val spot = rememberSaveable(*keys, saver = LazyListState.Saver) { LazyListState() }
     return if (ready) spot else waiting
 }
+
+/**
+ * El lugar de una lista que se filtra escribiendo: con cada letra empieza desde arriba.
+ *
+ * Si no, la lista sigue a quien estaba primero y los que quedan antes no se ven.
+ */
+@Composable
+fun rememberTop(text: String): LazyListState = rememberSaveable(text, saver = LazyListState.Saver) { LazyListState() }
 
 /** Un dato solo, en su propio bloque: qué es, en pequeño, y cuánto, en grande. */
 @Composable

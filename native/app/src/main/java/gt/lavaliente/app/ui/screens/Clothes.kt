@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,6 +57,7 @@ import gt.lavaliente.app.ui.kit.SectionTitle
 import gt.lavaliente.app.ui.kit.Tile
 import gt.lavaliente.app.ui.kit.Washer
 import gt.lavaliente.app.ui.kit.color
+import gt.lavaliente.app.ui.kit.rememberTop
 import gt.lavaliente.app.ui.live
 import gt.lavaliente.app.ui.theme.Tone
 import gt.lavaliente.app.ui.theme.Type
@@ -135,10 +138,16 @@ private fun StageTab(stage: Stage, count: Int, selected: Boolean, modifier: Modi
 }
 
 @Composable
-private fun TicketList(tickets: List<Ticket>?, padding: PaddingValues, empty: @Composable () -> Unit, row: @Composable (Ticket) -> Unit) {
+private fun TicketList(
+    tickets: List<Ticket>?,
+    padding: PaddingValues,
+    empty: @Composable () -> Unit,
+    spot: LazyListState = rememberLazyListState(),
+    row: @Composable (Ticket) -> Unit,
+) {
     if (tickets == null) return Loading()
     if (tickets.isEmpty()) return empty()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), spot, padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         items(tickets, key = { it.id }) { Column(Modifier.animateItem()) { row(it) } }
     }
 }
@@ -197,14 +206,14 @@ fun DeliverScreen() {
     Page("¿Qué ropa se lleva?", { nav.back() }) {
         SearchBox(text, { text = it }, "Nombre o número de boleta", Modifier.padding(horizontal = Gutter))
         TicketList(
-            found, PaddingValues(horizontal = Gutter, vertical = 14.dp),
+            found, PaddingValues(horizontal = Gutter, vertical = 14.dp), spot = rememberTop(text),
             empty = {
                 if (text.isBlank()) {
                     Empty(R.drawable.f_doblada, "No hay ropa en la tienda", "Todo lo que se recibió ya se entregó.")
                 } else {
                     Empty(
-                        R.drawable.f_lupa, "Nadie con «$text»", "Probá con el apellido, el teléfono o el número de la boleta. Si ya se entregó, buscala en Inicio.",
-                    )
+                        R.drawable.f_lupa, "Nada en la tienda con «${text.trim()}»", "Probá con el apellido, el teléfono o el número de la boleta. O puede que ya se la hayan llevado.",
+                    ) { QuietButton("Buscar en las entregadas", { nav.open(FindRoute(text.trim())) }, icon = R.drawable.ic_search) }
                 }
             },
         ) { ticket -> TicketRow(ticket, today, { nav.open(HandRoute(ticket.id)) }, detail = "${ticket.stage.label}, ${whenReceived(ticket, today)}") }
@@ -222,17 +231,17 @@ private fun match(all: List<Ticket>, text: String): List<Ticket> {
 
 /** Buscar cualquier cosa: ropa de hoy, de hace meses, o un cliente. */
 @Composable
-fun FindScreen() {
+fun FindScreen(typed: String = "") {
     val core = LocalCore.current
     val nav = LocalNav.current
     val focus = remember { FocusRequester() }
-    var text by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf(typed) }
     var found by remember { mutableStateOf<List<Ticket>?>(null) }
     val customers by core.customers.all.live(core.customers.all.value)
     val key = normalized(text)
     val today = LocalToday.current
 
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (typed.isEmpty()) focus.requestFocus() }
     LaunchedEffect(key) {
         if (key.length < 2 && key.toIntOrNull() == null) {
             found = null

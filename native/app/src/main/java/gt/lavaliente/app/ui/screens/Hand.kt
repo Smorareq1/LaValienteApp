@@ -275,7 +275,7 @@ private fun Hand(ticket: Ticket) {
         Ask(
             "¿Entregar aunque diga «${ticket.stage.label.lowercase()}»?",
             "Si la ropa ya está limpia y completa, seguí. No hace falta marcarla como lista.",
-            "Sí, entregar", ::deliver, { askUnfinished = false }, no = "Todavía no", color = Tone.Magenta,
+            "Sí, entregar", ::deliver, { askUnfinished = false }, no = "Todavía no", color = Tone.Magenta, icon = R.drawable.f_bolsa,
         )
     }
 }

@@ -258,6 +258,8 @@ class SyncEngine(
 
     private suspend fun pull() {
         var received = 0
+        // Desde cero, lo que mande el servidor es todo lo que hay.
+        val seen = if (db.outbox().value(CURSOR) == null) HashMap<String, HashSet<String>>() else null
         while (true) {
             val cursor = db.outbox().value(CURSOR)?.toLongOrNull() ?: 0
             val page = api.getObject("sync/pull", "device_id" to device.id, "cursor" to cursor, "page_size" to 500)
@@ -267,24 +269,33 @@ class SyncEngine(
                 val sql = db.openHelper.writableDatabase
                 release(sql)
                 val busy = busyRoots(sql)
-                for (change in changes) take(sql, change, busy)
+                for (change in changes) take(sql, change, busy, seen)
                 sql.execSQL("INSERT OR REPLACE INTO kv(`key`, value) VALUES(?, ?)", arrayOf<Any?>(CURSOR, "${page.long("next_cursor") ?: cursor}"))
             }
             received += changes.size
             state.update { it.copy(received = received) }
             if (!page.bool("has_more")) break
         }
+        if (seen != null) {
+            db.withTransaction {
+                val sql = db.openHelper.writableDatabase
+                val needed = sql.query("SELECT DISTINCT dependsOn FROM outbox WHERE dependsOn IS NOT NULL")
+                    .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+                writer.sweep(sql, seen, busyRoots(sql) + needed)
+            }
+        }
         if (db.outbox().value(READY) == null) db.outbox().put(READY, "1")
         state.update { it.copy(received = 0) }
     }
 
-    private fun take(sql: SupportSQLiteDatabase, change: JsonObject, busy: Set<String>) {
+    private fun take(sql: SupportSQLiteDatabase, change: JsonObject, busy: Set<String>, seen: HashMap<String, HashSet<String>>?) {
         val entity = change.str("entity") ?: return
         val id = change.str("id") ?: return
         val data = change.obj("data") ?: return
         val version = change.int("version") ?: 1
         val deleted = change.bool("deleted")
         if (!writer.knows(sql, entity)) return
+        if (!deleted) seen?.getOrPut(tableOf(entity)) { HashSet() }?.add(id)
         val root = writer.rootOf(entity, id, data)
         if (root in busy) {
             sql.execSQL(
@@ -292,7 +303,7 @@ class SyncEngine(
                 arrayOf<Any?>(entity, id, root, version, if (deleted) 1L else 0L, data.toString()),
             )
         } else {
-            writer.apply(sql, entity, id, version, deleted, data)
+            writer.apply(sql, entity, id, version, deleted, data, whole = seen != null)
         }
     }
 
@@ -352,7 +363,7 @@ class SyncEngine(
         poke()
     }
 
-    /** Bajar todo otra vez, desde Ajustes, si algo se ve raro. */
+    /** Bajar todo otra vez, desde Ajustes, si algo se ve raro. Queda igual que el servidor, más lo que falte por subir. */
     suspend fun downloadAgain(): Boolean {
         cycle.withLock { db.outbox().forget(CURSOR) }
         return runOnce()
@@ -367,7 +378,7 @@ class SyncEngine(
             tables.forEach { sql.execSQL("DELETE FROM `$it`") }
         }
         state.value = SyncStatus(trouble = Trouble.REVOKED)
-        sessions.signOut("Este teléfono fue dado de baja. Hablá con el administrador.")
+        sessions.revoked()
         throw Wiped()
     }
 

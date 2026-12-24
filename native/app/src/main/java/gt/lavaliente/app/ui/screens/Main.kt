@@ -40,10 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import gt.lavaliente.app.R
 import gt.lavaliente.app.core.Days
 import gt.lavaliente.app.core.friendly
@@ -54,10 +56,12 @@ import gt.lavaliente.app.data.db.Stage
 import gt.lavaliente.app.data.db.Ticket
 import gt.lavaliente.app.data.sync.Trouble
 import gt.lavaliente.app.ui.LocalAccess
+import gt.lavaliente.app.ui.LocalContainer
 import gt.lavaliente.app.ui.LocalCore
 import gt.lavaliente.app.ui.LocalNav
 import gt.lavaliente.app.ui.LocalToday
 import gt.lavaliente.app.ui.kit.BottomBar
+import gt.lavaliente.app.ui.kit.Door
 import gt.lavaliente.app.ui.kit.Empty
 import gt.lavaliente.app.ui.kit.Glyph
 import gt.lavaliente.app.ui.kit.Gutter
@@ -69,6 +73,7 @@ import gt.lavaliente.app.ui.kit.QuietButton
 import gt.lavaliente.app.ui.kit.SectionTitle
 import gt.lavaliente.app.ui.kit.Soft
 import gt.lavaliente.app.ui.kit.Tile
+import gt.lavaliente.app.ui.kit.Water
 import gt.lavaliente.app.ui.kit.color
 import gt.lavaliente.app.ui.live
 import gt.lavaliente.app.ui.theme.Tone
@@ -134,6 +139,14 @@ private fun HomeTab(onClothes: (Stage) -> Unit, onCash: () -> Unit) {
     val ready = open.orEmpty().filter { it.stage == Stage.READY }.sortedBy { it.order.orderDate }
     val working = open.orEmpty().filter { it.stage != Stage.READY }
     val stuck = outbox.count { it.state == "stuck" }
+    // El aviso de versión nueva sale al llegar a Inicio o al volver a la app, y no a media
+    // lectura: empujaría la lista.
+    val updates = LocalContainer.current.updates
+    var release by remember { mutableStateOf(updates.available.value) }
+    LifecycleResumeEffect(updates) {
+        release = updates.available.value
+        onPauseOrDispose {}
+    }
 
     LazyColumn(
         Modifier.fillMaxSize().statusBarsPadding(),
@@ -151,7 +164,7 @@ private fun HomeTab(onClothes: (Stage) -> Unit, onCash: () -> Unit) {
         item {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(Soft).background(Tone.Blanco)
-                    .clickable(role = Role.Button, onClickLabel = "Buscar") { nav.open(FindRoute) }.padding(horizontal = 16.dp),
+                    .clickable(role = Role.Button, onClickLabel = "Buscar") { nav.open(FindRoute()) }.padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Glyph(R.drawable.ic_search, Tone.Gris, 26.dp)
@@ -160,9 +173,9 @@ private fun HomeTab(onClothes: (Stage) -> Unit, onCash: () -> Unit) {
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (access.can("orders.create")) {
-                    Giant("Recibir\nropa", R.drawable.ic_shopping_basket, Modifier.weight(1f), strong = true) { nav.open(ReceiveRoute()) }
+                    Giant("Recibir\nropa", R.drawable.g_mixtos, Modifier.weight(1f), strong = true) { nav.open(ReceiveRoute()) }
                 }
                 if (access.can("orders.deliver")) {
                     Giant("Entregar\nropa", R.drawable.f_bolsa, Modifier.weight(1f), strong = false) { nav.open(DeliverRoute) }
@@ -173,7 +186,7 @@ private fun HomeTab(onClothes: (Stage) -> Unit, onCash: () -> Unit) {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 InShop(open.orEmpty(), Modifier.weight(1.75f), onClothes)
                 Panel(Modifier.weight(1f).fillMaxHeight(), PaddingValues(14.dp), onClick = onCash) {
-                    Text("En el cajón", style = Type.Small, color = Tone.Gris, maxLines = 1)
+                    Text("En el cajón", style = Type.Small, color = Tone.Gris, maxLines = 1, autoSize = TextAutoSize.StepBased(9.sp, Type.Small.fontSize, 0.5.sp))
                     Spacer(Modifier.height(8.dp))
                     Text(
                         drawer?.quetzales() ?: " ", style = Type.Big, maxLines = 1,
@@ -202,6 +215,7 @@ private fun HomeTab(onClothes: (Stage) -> Unit, onCash: () -> Unit) {
                 )
             }
         }
+        release?.let { item { UpdateNote(it) } }
         val late = forgotten
         if (late != null && access.can("daily_close.close")) {
             item {
@@ -254,16 +268,28 @@ private fun SyncBadge(trouble: Trouble?, waiting: Int, onClick: () -> Unit) {
     }
 }
 
-/** Los dos botones de todo el día. El fucsia va en el que se usa primero. */
+/**
+ * Los dos botones de todo el día: la ropa que entra y la que sale. El fucsia va en
+ * el que se usa primero.
+ */
 @Composable
 private fun Giant(text: String, icon: Int, modifier: Modifier = Modifier, strong: Boolean, onClick: () -> Unit) {
     Tile(
-        onClick, modifier.height(172.dp), if (strong) Tone.Magenta else Tone.Blanco, RoundedCornerShape(28.dp), lift = 14.dp, haptic = HapticFeedbackType.Confirm,
-        align = Alignment.TopStart,
+        onClick, modifier.heightIn(min = 184.dp).fillMaxHeight(), if (strong) Tone.Magenta else Tone.Blanco, RoundedCornerShape(30.dp), lift = 14.dp,
+        haptic = HapticFeedbackType.Confirm, align = Alignment.TopStart,
     ) {
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            IconChip(icon, if (strong) Color.White.copy(alpha = 0.18f) else Tone.Fondo, 64.dp, Tone.Blanco)
-            Text(text, style = Type.Title, color = if (strong) Tone.Blanco else Tone.Tinta)
+        if (strong) {
+            Water(Modifier.matchParentSize(), level = 0.5f, bubbles = 7)
+        } else {
+            Water(Modifier.matchParentSize(), Tone.MagentaSoft, Tone.Magenta.copy(alpha = 0.7f), level = 0.5f, bubbles = 6)
+        }
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            if (strong) {
+                Door(icon, Modifier.align(Alignment.End), 94.dp)
+            } else {
+                Door(icon, Modifier.align(Alignment.End), 94.dp, rim = Tone.Magenta.copy(alpha = 0.28f))
+            }
+            Text(text, Modifier.padding(start = 6.dp, top = 4.dp, bottom = 4.dp), style = Type.Title, color = if (strong) Tone.Blanco else Tone.Tinta)
         }
     }
 }
@@ -273,6 +299,10 @@ private fun Giant(text: String, icon: Int, modifier: Modifier = Modifier, strong
 private fun InShop(open: List<Ticket>, modifier: Modifier, onStage: (Stage) -> Unit) {
     val counts = open.groupingBy { it.stage }.eachCount()
     val stages = listOf(Stage.RECEIVED, Stage.WASHING, Stage.READY)
+    // Las tres palabras del mismo tamaño y los tres números a la misma altura, también con la letra grande.
+    val density = LocalDensity.current
+    val label = Type.Small.copy(fontSize = Type.Small.fontSize * (0.93f * minOf(1f, 1.05f / density.fontScale)))
+    val line = with(density) { Type.Small.lineHeight.toDp() }
     Panel(modifier, PaddingValues(vertical = 6.dp, horizontal = 4.dp)) {
         Row(Modifier.fillMaxWidth()) {
             stages.forEach { stage ->
@@ -280,7 +310,9 @@ private fun InShop(open: List<Ticket>, modifier: Modifier, onStage: (Stage) -> U
                     Modifier.weight(1f).clip(Soft).clickable(role = Role.Button, onClickLabel = "Ver") { onStage(stage) }.padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(stage.plural, style = Type.Small.copy(fontSize = Type.Small.fontSize * 0.93f), color = Tone.Gris, maxLines = 1)
+                    Box(Modifier.height(line).padding(horizontal = 3.dp), Alignment.Center) {
+                        Text(stage.plural, style = label, color = Tone.Gris, maxLines = 1, autoSize = TextAutoSize.StepBased(9.sp, label.fontSize, 0.5.sp))
+                    }
                     Text("${counts[stage] ?: 0}", Modifier.padding(top = 8.dp), style = Type.Big, color = stage.color)
                 }
             }

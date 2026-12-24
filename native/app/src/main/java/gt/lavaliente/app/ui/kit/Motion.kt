@@ -1,11 +1,14 @@
 package gt.lavaliente.app.ui.kit
 
 import android.provider.Settings
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -20,6 +23,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -39,13 +43,13 @@ fun stillness(): Boolean {
  * Segundos que han pasado, para mover lo que se mueve solo.
  *
  * El teléfono pasa el día encendido en el mostrador: a los [forSeconds] segundos
- * se queda quieto y deja de gastar batería.
+ * se queda quieto y deja de gastar batería. Cuando [wake] cambia, vuelve a andar.
  */
 @Composable
-fun rememberClock(running: Boolean = true, forSeconds: Float = Float.MAX_VALUE): FloatState {
+fun rememberClock(running: Boolean = true, forSeconds: Float = Float.MAX_VALUE, wake: Any? = null): FloatState {
     val time = remember { mutableFloatStateOf(0f) }
     val still = stillness()
-    LaunchedEffect(running, still) {
+    LaunchedEffect(running, still, wake) {
         if (!running || still) return@LaunchedEffect
         val begun = time.floatValue
         var start = 0L
@@ -111,20 +115,59 @@ private class Bubble(random: Random) {
     val phase = random.nextFloat()
 }
 
-/** Unas pocas burbujas finas que suben por detrás. Para cuando algo quedó hecho. */
+/** El fucsia de la marca, más hondo: el color del agua dentro de un bloque fucsia. */
+val DEEP = Color(0xFFA30A5F)
+
+/** El tono del agua en un bloque de este color. Siempre más oscuro: el texto blanco de encima se lee mejor, no peor. */
+fun deeper(block: Color): Color = when (block) {
+    Tone.Magenta -> DEEP
+    Tone.Rojo -> Color(0xFF94190F)
+    else -> lerp(block, Color.Black, 0.2f)
+}
+
+/**
+ * El agua de la marca: llega hasta [level], con oleaje y unas pocas burbujas finas.
+ *
+ * Es el fondo de los bloques fucsia. Al subir de [level] el agua sube, así que
+ * también sirve para decir cuánto se lleva hecho.
+ */
 @Composable
-fun Bubbles(modifier: Modifier = Modifier, tint: Color = Tone.Magenta, count: Int = 8, biggest: Dp = 9.dp, forSeconds: Float = 8f) {
-    val bubbles = remember(count) { Random(5).let { r -> List(count) { Bubble(r) } } }
-    val clock = rememberClock(forSeconds = forSeconds)
+fun Water(
+    modifier: Modifier = Modifier,
+    water: Color = DEEP,
+    foam: Color = Tone.Blanco,
+    level: Float = 0.5f,
+    bubbles: Int = 7,
+    biggest: Dp = 8.dp,
+    forSeconds: Float = 9f,
+) {
+    val seeds = remember(bubbles) { Random(11).let { r -> List(bubbles) { Bubble(r) } } }
+    val clock = rememberClock(forSeconds = forSeconds, wake = level)
+    val height by animateFloatAsState(level, tween(900), label = "agua")
+    val wave = remember { Path() }
     Canvas(modifier) {
-        bubbles.forEach { b ->
-            val way = (clock.floatValue / 5f * b.speed + b.phase) % 1f
+        val t = clock.floatValue
+        val top = size.height * (1f - height)
+        for (layer in 0..1) {
+            wave.reset()
+            wave.moveTo(0f, size.height)
+            var x = 0f
+            while (x <= size.width + 8f) {
+                val way = x / size.width
+                wave.lineTo(x, top + layer * 8.dp.toPx() + sin(way * 8f + t * (1f + layer * 0.45f) + layer * 2.2f) * 4.dp.toPx())
+                x += 8f
+            }
+            wave.lineTo(size.width, size.height)
+            wave.close()
+            // La primera capa deja ver el bloque; la segunda es el agua honda.
+            drawPath(wave, water, alpha = if (layer == 0) 0.5f else 1f)
+        }
+        seeds.forEach { b ->
+            val way = (t / 7f * b.speed + b.phase) % 1f
             val r = biggest.toPx() * b.size
-            val center = Offset(b.x * size.width + sin(way * 6f + b.phase * 6f) * r * 0.6f, size.height + r - way * (size.height + r * 2))
-            val alpha = (way * 5f).coerceAtMost(1f) * ((1f - way) * 3f).coerceAtMost(1f)
-            // Apenas un reflejo: pasan por detrás del texto y no deben taparlo.
-            drawCircle(tint, r, center, alpha = 0.10f * alpha)
-            drawCircle(tint, r, center, alpha = 0.34f * alpha, style = Stroke(1.2.dp.toPx()))
+            val center = Offset(b.x * size.width + sin(way * 5f + b.phase * 6f) * r * 0.5f, size.height + r - way * (size.height * height + r))
+            val alpha = (way * 5f).coerceAtMost(1f) * ((1f - way) * 4f).coerceAtMost(1f)
+            drawCircle(foam, r, center, alpha = 0.34f * alpha, style = Stroke(1.3.dp.toPx()))
         }
     }
 }

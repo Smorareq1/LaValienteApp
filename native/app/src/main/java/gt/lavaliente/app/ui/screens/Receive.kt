@@ -2,8 +2,8 @@ package gt.lavaliente.app.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,14 +23,18 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -48,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -57,9 +62,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -109,7 +117,6 @@ import gt.lavaliente.app.ui.icons.serviceIcon
 import gt.lavaliente.app.ui.kit.Amount
 import gt.lavaliente.app.ui.kit.BigButton
 import gt.lavaliente.app.ui.kit.BottomBar
-import gt.lavaliente.app.ui.kit.Bubbles
 import gt.lavaliente.app.ui.kit.Choice
 import gt.lavaliente.app.ui.kit.Fact
 import gt.lavaliente.app.ui.kit.Field
@@ -134,10 +141,13 @@ import gt.lavaliente.app.ui.kit.Softer
 import gt.lavaliente.app.ui.kit.Stepper
 import gt.lavaliente.app.ui.kit.Tag
 import gt.lavaliente.app.ui.kit.Tile
+import gt.lavaliente.app.ui.kit.Water
+import gt.lavaliente.app.ui.kit.rememberTop
 import gt.lavaliente.app.ui.live
 import gt.lavaliente.app.ui.theme.Tone
 import gt.lavaliente.app.ui.theme.Type
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 
 private val STEPS = listOf("Cliente", "Ropa", "Servicio", "Pago")
 
@@ -200,22 +210,53 @@ fun ReceiveScreen(ticketId: String?, customerId: String?) {
         }
     }
 
+    var search by rememberSaveable { mutableStateOf("") }
+    var registering by rememberSaveable { mutableStateOf(false) }
+    val key = normalized(search)
+    val found = remember(customers, key) { if (key.isEmpty()) emptyList() else Customers.filter(customers, key).take(40) }
+    val canRegister = LocalAccess.current.can("customers.create")
+    // Lo que se buscó ya sirvió. Se borra cuando la lista terminó de irse, para que no parpadee.
+    LaunchedEffect(step) {
+        if (step > 0) {
+            delay(300)
+            search = ""
+        }
+    }
+
     // Un botón apagado sin explicación deja a cualquiera atorado: siempre se dice qué falta.
     val problem = priced.blockers.firstOrNull() ?: serialError ?: nitProblem(draft.nit)
     val ready = draft.hasCustomer && priced.canSave && problem == null && (draft.pays != Pays.PART || draft.advance > 0)
 
+    val question = model.editing?.let { "Corregir la boleta ${it.folio}" } ?: when (step) {
+        0 -> "¿De quién es la ropa?"
+        1 -> "¿Qué ropa trae?"
+        2 -> "¿Qué le hacemos?"
+        else -> "¿Cómo paga?"
+    }
+    // Buscando a alguien, el teclado se come la pantalla: el lugar hace más falta en la lista.
+    val typing = step == 0 && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val tight = typing && LocalConfiguration.current.screenHeightDp < 740
     Page(
-        model.editing?.let { "Corregir la boleta ${it.folio}" } ?: when (step) {
-            0 -> "¿De quién es la ropa?"
-            1 -> "¿Qué ropa trae?"
-            2 -> "¿Qué le hacemos?"
-            else -> "¿Cómo paga?"
-        },
-        ::back,
-        trailing = {
-            if (model.editing == null && step > 0) IconAction(R.drawable.ic_close, "Salir", Tone.Gris) { nav.back() }
+        question, ::back, tight = tight,
+        top = {
+            StepHeader(
+                question, name.takeIf { step > 0 }, step, typing, tight,
+                answers = listOf(
+                    "".takeIf { draft.hasCustomer },
+                    draft.pieces.takeIf { it > 0 }?.toString(),
+                    priced.total.takeIf { priced.canSave }?.quetzales(),
+                    null,
+                ),
+                can = { it == 0 || draft.hasCustomer }, onBack = ::back, onLeave = ({ nav.back() }).takeIf { model.editing == null && step > 0 },
+            ) {
+                focus.clearFocus()
+                model.go(it)
+            }
         },
         bottom = when {
+            step == 0 && (model.editing == null || key.isNotEmpty()) -> if (!canRegister) null else ({
+                NewcomerButton(search, found.isEmpty(), tight) { registering = true }
+            })
             model.editing != null -> ({
                 if (problem != null) {
                     val where = if (priced.blockers.isNotEmpty()) 2 else 3
@@ -223,7 +264,6 @@ fun ReceiveScreen(ticketId: String?, customerId: String?) {
                 }
                 BigButton("Guardar cambios, total ${priced.total.quetzales()}", ::save, enabled = ready, busy = model.saving)
             })
-            step == 0 -> null
             step == 1 -> ({
                 BigButton(if (draft.pieces == 0) "Seguir sin contar" else "Seguir con ${plural(draft.pieces, "prenda")}", { model.go(2) })
             })
@@ -246,28 +286,6 @@ fun ReceiveScreen(ticketId: String?, customerId: String?) {
             })
         },
     ) {
-        StepBar(step, { it == 0 || draft.hasCustomer }, done = { index ->
-            when (index) {
-                0 -> draft.hasCustomer
-                1 -> draft.pieces > 0
-                2 -> priced.canSave
-                else -> false
-            }
-        }) {
-            focus.clearFocus()
-            model.go(it)
-        }
-        if (step > 0 && name != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Initial(name, 32.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(name, Modifier.weight(1f), style = Type.Strong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (priced.total > 0 && step != 3) Text(priced.total.quetzales(), style = Type.Head, color = Tone.Magenta)
-            }
-        }
         AnimatedContent(
             step, Modifier.weight(1f).fillMaxWidth(), label = "paso",
             transitionSpec = {
@@ -278,7 +296,7 @@ fun ReceiveScreen(ticketId: String?, customerId: String?) {
         ) { shown ->
             Column(Modifier.fillMaxSize()) {
                 when (shown) {
-                    0 -> CustomerStep(model, customers, name)
+                    0 -> CustomerStep(model, search, { search = it }, found, name, canRegister, tight)
                     1 -> GarmentStep(model, catalog)
                     2 -> ServiceStep(model, catalog, book, priced)
                     else -> PayStep(model, book, priced, customer, serialError)
@@ -286,25 +304,81 @@ fun ReceiveScreen(ticketId: String?, customerId: String?) {
             }
         }
     }
+    if (registering) {
+        RegisterSheet(search, customers, { registering = false }, { registering = false; model.choose(it) }) { newName, phone ->
+            registering = false
+            model.register(newName, phone)
+        }
+    }
 }
 
-/** Dónde voy y qué falta. Tocar un paso lleva a él. */
+/**
+ * La pregunta de ahora y los cuatro pasos, con lo que ya se contestó en cada uno.
+ *
+ * El agua sube a cada paso: se ve cuánto falta sin leer nada. Tocar un paso lleva a él.
+ */
 @Composable
-private fun StepBar(step: Int, can: (Int) -> Boolean, done: (Int) -> Boolean, onStep: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        STEPS.forEachIndexed { index, label ->
-            val here = index == step
-            val ok = done(index) && !here
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).selectable(here, enabled = can(index), role = Role.Tab) { onStep(index) }.padding(vertical = 8.dp)) {
-                val filled by animateFloatAsState(if (here || ok) 1f else 0f, tween(320), label = "avance")
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Tone.Linea)) {
-                    Box(Modifier.fillMaxWidth(filled).height(6.dp).clip(CircleShape).background(Tone.Magenta))
+private fun StepHeader(
+    question: String,
+    name: String?,
+    step: Int,
+    typing: Boolean,
+    tight: Boolean,
+    /** Lo que ya se sabe de cada paso. Vacío: está hecho, sin nada corto que decir. */
+    answers: List<String?>,
+    can: (Int) -> Boolean,
+    onBack: () -> Unit,
+    onLeave: (() -> Unit)?,
+    onStep: (Int) -> Unit,
+) {
+    Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = if (tight) 8.dp else 12.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Tone.Magenta)) {
+        Water(Modifier.matchParentSize(), level = 0.24f + step * 0.2f, bubbles = 9)
+        Column(if (tight) Modifier.padding(horizontal = 10.dp) else Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 10.dp)) {
+            Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                OnWater(R.drawable.ic_arrow_back, "Volver", onBack)
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    Text(
+                        question, Modifier.semantics { heading() }, style = if (tight) Type.Head else Type.Title, color = Tone.Blanco,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(14.sp, if (tight) Type.Head.fontSize else Type.Title.fontSize, 1.sp),
+                    )
+                    if (name != null) Text(name, style = Type.Strong, color = Tone.Blanco, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, style = Type.Small, color = if (here) Tone.Magenta else if (ok) Tone.Tinta else Tone.Gris)
-                    if (ok) Glyph(R.drawable.ic_check, Tone.Magenta, 18.dp, modifier = Modifier.padding(start = 3.dp))
+                if (onLeave != null) OnWater(R.drawable.ic_close, "Salir", onLeave)
+            }
+            if (!typing) {
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    STEPS.forEachIndexed { index, label ->
+                        StepTile(label, answers[index], index == step, can(index), Modifier.weight(1f)) { onStep(index) }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OnWater(icon: Int, label: String, onClick: () -> Unit) = Box(
+    Modifier.size(48.dp).clip(CircleShape).background(Tone.Blanco.copy(alpha = 0.18f))
+        .clickable(role = Role.Button, onClickLabel = label, onClick = onClick).semantics { contentDescription = label },
+    Alignment.Center,
+) { Glyph(icon, Tone.Blanco, 26.dp) }
+
+@Composable
+private fun StepTile(label: String, answer: String?, here: Boolean, can: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val face by animateColorAsState(if (here) Tone.Blanco else Tone.Blanco.copy(alpha = if (answer != null) 0.16f else 0.07f), label = "paso")
+    Column(
+        modifier.height(54.dp).clip(RoundedCornerShape(18.dp)).background(face).selectable(here, enabled = can, role = Role.Tab, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        val fit = Type.Small.copy(lineHeight = Type.Small.fontSize * 1.2f)
+        Text(label, Modifier.padding(horizontal = 4.dp), style = fit, color = if (here) Tone.Magenta else Tone.Blanco, maxLines = 1, autoSize = TextAutoSize.StepBased(10.sp, Type.Small.fontSize, 1.sp))
+        when {
+            answer == null -> Unit
+            answer.isEmpty() -> Glyph(R.drawable.ic_check, if (here) Tone.Magenta else Tone.Blanco, 20.dp)
+            else -> Text(
+                answer, Modifier.padding(horizontal = 4.dp), style = Type.Strong.copy(lineHeight = Type.Strong.fontSize * 1.2f), color = if (here) Tone.Tinta else Tone.Blanco,
+                maxLines = 1, autoSize = TextAutoSize.StepBased(10.sp, Type.Strong.fontSize, 1.sp),
+            )
         }
     }
 }
@@ -312,26 +386,22 @@ private fun StepBar(step: Int, can: (Int) -> Boolean, done: (Int) -> Boolean, on
 // -- 1. Cliente ------------------------------------------------------------------
 
 @Composable
-private fun ColumnScope.CustomerStep(model: ReceiveModel, all: List<Customer>, chosen: String?) {
+private fun ColumnScope.CustomerStep(model: ReceiveModel, text: String, onText: (String) -> Unit, found: List<Customer>, chosen: String?, canRegister: Boolean, tight: Boolean) {
     val core = LocalCore.current
-    val access = LocalAccess.current
-    var text by rememberSaveable { mutableStateOf("") }
-    var registering by rememberSaveable { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val recent by core.customers.recent.live(core.customers.recent.value)
     val open by core.tickets.open.live(core.tickets.open.value)
     val inShop = remember(open) { open.orEmpty().groupingBy { it.order.customerId }.eachCount() }
-    val key = normalized(text)
-    val found = remember(all, key) { if (key.isEmpty()) emptyList() else Customers.filter(all, key).take(40) }
+    val typed = text.isNotBlank()
 
     LaunchedEffect(chosen == null) { if (chosen == null) focus.requestFocus() }
 
-    SearchBox(text, { text = it }, "Nombre o teléfono", Modifier.padding(horizontal = Gutter), focus)
+    SearchBox(text, onText, "Nombre o teléfono", Modifier.padding(horizontal = Gutter), focus)
     LazyColumn(
-        Modifier.weight(1f), contentPadding = PaddingValues(horizontal = Gutter, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.weight(1f), rememberTop(text), PaddingValues(horizontal = Gutter, vertical = if (tight) 8.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (tight) 6.dp else 10.dp),
     ) {
-        if (chosen != null && key.isEmpty()) {
+        if (chosen != null && !typed) {
             item {
                 if (model.restored) {
                     val pieces = model.draft.pieces
@@ -345,36 +415,62 @@ private fun ColumnScope.CustomerStep(model: ReceiveModel, all: List<Customer>, c
                 }
             }
         }
-        if (key.isNotEmpty() && access.can("customers.create")) {
-            item(key = "nuevo") {
-                val number = digits(text).length >= 4 && text.none(Char::isLetter)
-                NewPerson(if (number) "Registrar el número ${text.trim()}" else "Registrar a ${properName(text)}") { registering = true }
-            }
-        }
-        if (key.isEmpty()) {
-            if (recent.isNotEmpty()) item { SectionTitle("Los últimos que vinieron") }
+        if (!typed) {
+            if (recent.isNotEmpty() && !tight) item { SectionTitle("Los últimos que vinieron") }
             items(recent, key = { it.id }) { PersonRow(it, inShop[it.id] ?: 0) { model.choose(it) } }
+        } else if (found.isEmpty()) {
+            item {
+                Nobody(
+                    text,
+                    if (canRegister) "Si es la primera vez que viene, registralo aquí abajo. Con el nombre alcanza."
+                    else "Revisá cómo está escrito o probá con el teléfono.",
+                )
+            }
         } else {
             items(found, key = { it.id }) { PersonRow(it, inShop[it.id] ?: 0) { model.choose(it) } }
         }
     }
-    if (registering) {
-        RegisterSheet(text, all, { registering = false }, { registering = false; model.choose(it) }) { name, phone ->
-            registering = false
-            model.register(name, phone)
-        }
+}
+
+/** Se buscó a alguien y no está: se dice, y se dice qué hacer. Cabe con el teclado abierto. */
+@Composable
+fun Nobody(text: String, detail: String, action: (@Composable () -> Unit)? = null) = Panel(padding = PaddingValues(16.dp)) {
+    Text("No hay nadie con «${text.trim()}»", style = Type.Head, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(detail, Modifier.padding(top = 4.dp), style = Type.Body, color = Tone.Gris)
+    if (action != null) {
+        Spacer(Modifier.height(12.dp))
+        action()
     }
 }
 
+/**
+ * La salida para quien no está en la lista, siempre en el mismo lugar.
+ *
+ * Mientras haya a quién escoger no compite con la lista; cuando no hay nadie, es
+ * lo único que queda por hacer y se pinta como tal.
+ */
 @Composable
-private fun NewPerson(text: String, onClick: () -> Unit) = Tile(onClick, fill = Tone.MagentaSoft, shape = Softer) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconChip(R.drawable.f_persona_mas, Tone.Blanco)
-        Spacer(Modifier.width(14.dp))
-        Text(text, Modifier.weight(1f), style = Type.Strong, color = Tone.Magenta)
+private fun NewcomerButton(typed: String, nobody: Boolean, tight: Boolean, onClick: () -> Unit) {
+    val number = digits(typed).length >= 4 && typed.none(Char::isLetter)
+    val register = if (number) "Registrar el ${phoneLabel(typed.trim())}" else "Registrar a ${properName(typed)}"
+    if (typed.isNotBlank() && nobody) {
+        BigButton(register, onClick, icon = R.drawable.ic_person_add, height = if (tight) 48.dp else 64.dp)
+        return
+    }
+    if (tight) {
+        QuietButton(if (typed.isBlank()) "Cliente nuevo" else register, onClick, Modifier.fillMaxWidth(), Tone.Magenta, R.drawable.ic_person_add)
+        return
+    }
+    Tile(onClick, Modifier.fillMaxWidth(), Tone.MagentaSoft) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconChip(R.drawable.f_persona_mas, Tone.Blanco, 46.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (typed.isBlank()) "Cliente nuevo" else register, style = Type.Strong, color = Tone.Magenta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (typed.isBlank()) "Si es la primera vez que viene" else "Si no es ninguno de estos", style = Type.Small, color = Tone.Gris, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Glyph(R.drawable.ic_chevron_right, Tone.Magenta, 26.dp)
+        }
     }
 }
 
@@ -389,7 +485,7 @@ fun PersonRow(customer: Customer, inShop: Int = 0, detail: String? = null, onCli
         Initial(customer.fullName)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(customer.fullName, style = Type.Strong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(customer.fullName, style = Type.Strong, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(detail ?: customer.phone?.let(::phoneLabel) ?: "Sin teléfono", style = Type.Small, color = Tone.Gris)
         }
         if (inShop > 0) {
@@ -420,29 +516,36 @@ private fun RegisterSheet(typed: String, all: List<Customer>, onClose: () -> Uni
     val first = remember { FocusRequester() }
     val second = remember { FocusRequester() }
     val number = digits(phone)
-    val same = if (number.length < 8) null else all.firstOrNull { it.isActive && digits(it.phone).endsWith(number.takeLast(8)) }
+    val phoneOwner = if (number.length < 8) null else all.firstOrNull { it.isActive && digits(it.phone).endsWith(number.takeLast(8)) }
+    val namesake = Customers.namesake(all, name)
+    val same = phoneOwner ?: namesake
     val problem = phoneProblem(phone)
-    val ok = name.trim().length >= 2 && problem == null
+    val named = name.trim().length >= 2
     fun done() {
-        if (ok) onDone(properName(name), number.ifEmpty { null })
+        if (named && problem == null) onDone(properName(name), number.ifEmpty { null })
     }
-    LaunchedEffect(Unit) { runCatching { (if (isNumber) first else second).requestFocus() } }
+    LaunchedEffect(Unit) { runCatching { (if (isNumber || typed.isBlank()) first else second).requestFocus() } }
     Sheet("Cliente nuevo", onClose) {
-        Field(name, { name = it.take(120) }, "Nombre", capitalize = KeyboardCapitalization.Words, focus = first)
-        Field(
-            phone, { phone = it.filter { c -> c.isDigit() || c == '+' || c == ' ' }.take(18) }, "Teléfono",
-            placeholder = "Para avisarle por WhatsApp", keyboard = KeyboardType.Phone, action = ImeAction.Done, onAction = ::done, focus = second,
-            error = problem.takeIf { number.length > 8 },
-        )
-        if (same != null) {
-            Note("Ese teléfono es de ${same.fullName}.") { QuietButton("Es esa persona", { onExisting(same) }) }
+        // En un teléfono chico, con el teclado abierto, lo que se escribe se corre y el botón se queda.
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Field(name, { name = it.take(120) }, "Nombre", placeholder = "Como le dicen", capitalize = KeyboardCapitalization.Words, focus = first)
+            Field(
+                phone, { phone = it.filter { c -> c.isDigit() || c == '+' || c == ' ' }.take(18) }, "Teléfono, si lo tiene",
+                placeholder = "Para avisarle por WhatsApp", keyboard = KeyboardType.Phone, action = ImeAction.Done, onAction = ::done, focus = second,
+                error = problem.takeIf { number.length > 8 },
+            )
+            if (same != null) {
+                val said = if (phoneOwner != null) "Ese teléfono es de ${same.fullName}." else "Ya hay alguien con ese nombre, ${same.phone?.let { "con el ${phoneLabel(it)}" } ?: "sin teléfono"}."
+                Note(said) { QuietButton("Es esa persona", { onExisting(same) }, fill = Tone.Blanco) }
+            }
         }
-        val say = when (number.length) {
-            0 -> "Seguir sin teléfono"
-            in 1..7 -> "Faltan ${plural(8 - number.length, "número")}".replace("Faltan 1 ", "Falta 1 ")
+        val say = when {
+            !named -> "Escribí el nombre"
+            number.isEmpty() -> "Seguir sin teléfono"
+            number.length < 8 -> "Faltan ${plural(8 - number.length, "número")}".replace("Faltan 1 ", "Falta 1 ")
             else -> "Registrar y seguir"
         }
-        BigButton(say, ::done, enabled = ok)
+        BigButton(say, ::done, enabled = named && problem == null)
     }
 }
 
@@ -460,32 +563,76 @@ private fun ColumnScope.GarmentStep(model: ReceiveModel, catalog: CatalogData) {
         base + catalog.garments.filter { type -> type.id in draft.garments && base.none { it.id == type.id } }
     }
     var noting by rememberSaveable { mutableStateOf(false) }
+    var other by rememberSaveable { mutableStateOf(false) }
+    var writing by rememberSaveable { mutableStateOf(false) }
+    // La última que se tocó: arriba se confirma cuál fue y cuántas van.
+    var last by rememberSaveable { mutableStateOf<String?>(null) }
+    val touched = shown.firstOrNull { it.id == last && (draft.garments[it.id] ?: 0) > 0 }
+    val mixed = shown.firstOrNull { "mixto" in normalized(it.name) }
 
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(start = Gutter + 4.dp, end = Gutter), verticalAlignment = Alignment.CenterVertically) {
+        if (touched == null) {
+            Text("Tocá una vez por cada prenda", Modifier.weight(1f), style = Type.Strong, maxLines = 1, autoSize = TextAutoSize.StepBased(12.sp, Type.Strong.fontSize, 1.sp))
+        } else {
+            Row(Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(touched.name, Modifier.weight(1f, fill = false), style = Type.Strong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(": ${draft.garments[touched.id]}", style = Type.Strong, color = Tone.Magenta)
+            }
+            Tile({ writing = true }, Modifier.heightIn(min = 44.dp), shape = CircleShape) {
+                Text("Escribir cuántas", Modifier.padding(horizontal = 16.dp), style = Type.Small, color = Tone.Magenta, maxLines = 1)
+            }
+        }
+    }
     LazyVerticalGrid(
         GridCells.Fixed(3), Modifier.weight(1f),
-        contentPadding = PaddingValues(start = Gutter, end = Gutter, bottom = 20.dp),
+        contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(shown, key = { it.id }) { type -> GarmentTile(type, draft.garments[type.id] ?: 0) { model.garment(type.id, it) } }
+        items(shown, key = { it.id }) { type ->
+            GarmentTile(type, draft.garments[type.id] ?: 0, draft.garmentNotes[type.id]) {
+                last = type.id
+                model.garment(type.id, it)
+            }
+        }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            QuietButton(
-                draft.notes.ifBlank { "Anotar una mancha u otro detalle" }, { noting = true }, Modifier.fillMaxWidth().padding(top = 6.dp),
-                icon = R.drawable.f_nota, color = if (draft.notes.isBlank()) Tone.Gris else Tone.Tinta,
-            )
+            Row(Modifier.padding(top = 6.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (mixed != null) BesideTile(R.drawable.g_mixtos, "Otra prenda", "La que no sale aquí", Modifier.weight(1f)) { other = true }
+                BesideTile(R.drawable.f_nota, "Anotar algo", draft.notes.ifBlank { "Una mancha, algo roto" }, Modifier.weight(1f), on = draft.notes.isNotBlank()) { noting = true }
+            }
         }
     }
     if (noting) NotesSheet(draft.notes, { noting = false }) { model.change { copy(notes = it) } }
+    if (other && mixed != null) {
+        OtherSheet(mixed.name, { other = false }) { what, count ->
+            last = mixed.id
+            model.otherGarment(mixed.id, what, count)
+        }
+    }
+    if (writing && touched != null) {
+        CountSheet(touched.name, draft.garments[touched.id] ?: 0, { writing = false }) { model.garment(touched.id, it) }
+    }
 }
+
+@Composable
+private fun BesideTile(icon: Int, title: String, detail: String, modifier: Modifier, on: Boolean = false, onClick: () -> Unit) =
+    Tile(onClick, modifier.fillMaxHeight(), if (on) Tone.MagentaSoft else Tone.Blanco, border = if (on) BorderStroke(2.dp, Tone.Magenta) else null, align = Alignment.TopStart) {
+        Column(Modifier.padding(14.dp)) {
+            IconChip(icon, if (on) Tone.Blanco else Tone.Fondo, 42.dp)
+            Text(title, Modifier.padding(top = 10.dp), style = Type.Strong)
+            Text(detail, style = Type.Small, color = if (on) Tone.Tinta else Tone.Gris, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+    }
 
 /** Un toque, una prenda. El menos solo aparece cuando hay algo que quitar. */
 @Composable
-private fun GarmentTile(type: GarmentType, count: Int, onCount: (Int) -> Unit) {
+private fun GarmentTile(type: GarmentType, count: Int, note: String?, onCount: (Int) -> Unit) {
     val on = count > 0
+    val name = type.name.replace("/", " / ") + if (note == null) "" else ": $note"
     Box {
         Tile(
-            { onCount(count + 1) }, Modifier.fillMaxWidth().height(128.dp).semantics { contentDescription = "${type.name}, $count" },
-            if (on) Tone.MagentaSoft else Tone.Blanco, border = if (on) BorderStroke(2.dp, Tone.Magenta) else null, label = "Agregar",
+            { onCount((count + 1).coerceAtMost(999)) }, Modifier.fillMaxWidth().height(134.dp).semantics { contentDescription = "${type.name}, $count" },
+            if (on) Tone.MagentaSoft else Tone.Blanco, RoundedCornerShape(22.dp), if (on) BorderStroke(2.dp, Tone.Magenta) else null, label = "Agregar",
         ) {
             Column(
                 Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 8.dp),
@@ -493,24 +640,65 @@ private fun GarmentTile(type: GarmentType, count: Int, onCount: (Int) -> Unit) {
                 verticalArrangement = Arrangement.Bottom,
             ) {
                 // Con algo contado el dibujo se encoge y le deja arriba el lugar al menos y al número.
-                val size by animateDpAsState(if (on) 40.dp else 56.dp, label = "prenda")
+                val size by animateDpAsState(if (on) 44.dp else 60.dp, label = "prenda")
                 GarmentIcon(type.name, size)
                 Spacer(Modifier.height(5.dp))
                 Text(
-                    type.name.replace("/", " / "), Modifier.heightIn(min = 36.dp).wrapContentHeight(),
+                    name, Modifier.heightIn(min = 36.dp).wrapContentHeight(),
                     style = Type.Small.copy(lineHeight = Type.Small.fontSize * 1.18f),
                     textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    autoSize = if (type.name.length > 18) TextAutoSize.StepBased(11.sp, Type.Small.fontSize, 1.sp) else null,
+                    autoSize = if (name.length > 18) TextAutoSize.StepBased(11.sp, Type.Small.fontSize, 1.sp) else null,
                 )
             }
         }
         if (on) {
-            Text("$count", Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 12.dp), style = Type.Big, color = Tone.Magenta)
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(8.dp).heightIn(min = 34.dp).widthIn(min = 34.dp).clip(CircleShape).background(Tone.Magenta).padding(horizontal = 9.dp),
+                Alignment.Center,
+            ) { Text("$count", style = Type.Head, color = Tone.Blanco, maxLines = 1) }
             // Se toca toda la esquina aunque el círculo se vea chico.
             Tile({ onCount(count - 1) }, Modifier.align(Alignment.TopStart).size(50.dp).semantics { contentDescription = "Quitar ${type.name}" }, Color.Transparent, CircleShape) {
                 Box(Modifier.size(34.dp).clip(CircleShape).background(Tone.Blanco), Alignment.Center) { Glyph(R.drawable.ic_remove, Tone.Magenta, 24.dp) }
             }
         }
+    }
+}
+
+/** Para las que son muchas: treinta medias se escriben, no se tocan. */
+@Composable
+private fun CountSheet(name: String, initial: Int, onClose: () -> Unit, onDone: (Int) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val count = text.toIntOrNull()
+    Sheet("¿Cuántas son?", onClose) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GarmentIcon(name, 52.dp)
+            Text(name, Modifier.weight(1f).padding(horizontal = 12.dp), style = Type.Head, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${count ?: initial}", style = Type.Huge, color = if (count == null) Tone.Gris else Tone.Tinta)
+        }
+        Pad(text, { text = it.trimStart('0') }, maxUnits = 3, whole = true)
+        BigButton(if (count == null) "Dejar $initial" else "Son $count", { onDone(count ?: initial); onClose() })
+    }
+}
+
+/** Una corbata, una gorra: lo que no tiene su cuadro se cuenta igual y no se pierde. */
+@Composable
+private fun OtherSheet(where: String, onClose: () -> Unit, onDone: (String, Int) -> Unit) {
+    var what by rememberSaveable { mutableStateOf("") }
+    var count by rememberSaveable { mutableIntStateOf(1) }
+    val ok = what.trim().length >= 2
+    fun done() {
+        if (!ok) return
+        onDone(what.trim().lowercase(), count)
+        onClose()
+    }
+    Sheet("¿Qué prenda es?", onClose) {
+        Field(what, { what = it.take(60) }, "Prenda", placeholder = "Corbata, gorra, mantel…", action = ImeAction.Done, onAction = ::done, eager = true)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("¿Cuántas?", Modifier.weight(1f), style = Type.Strong)
+            Stepper(count, { count = it }, min = 1)
+        }
+        Text("Se cuenta en «$where», con su nombre al lado.", style = Type.Small, color = Tone.Gris)
+        BigButton(if (ok) "Agregar ${plural(count, "prenda")}" else "Escribí qué prenda es", ::done, enabled = ok)
     }
 }
 
@@ -550,13 +738,20 @@ private fun ColumnScope.ServiceStep(model: ReceiveModel, catalog: CatalogData, b
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (again.isNotEmpty() && draft.charges.isEmpty()) {
-            QuietButton(
-                "Igual que la última vez\n" + again.joinToString(", ") { line ->
-                    val service = book.service(line.service)!!
-                    (book.option(service, line.option)?.name ?: service.name).substringBefore(" (").lowercase()
-                },
-                { model.repeat(again) }, Modifier.fillMaxWidth(), Tone.Magenta, R.drawable.f_reloj,
-            )
+            val said = again.joinToString(", ") { line ->
+                val service = book.service(line.service)!!
+                (book.option(service, line.option)?.name ?: service.name).substringBefore(" (").lowercase()
+            }
+            Tile({ model.repeat(again) }, Modifier.fillMaxWidth(), Tone.MagentaSoft, Softer) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconChip(R.drawable.f_reloj, Tone.Blanco, 46.dp)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text("Igual que la última vez", style = Type.Strong, color = Tone.Magenta)
+                        Text(said.replaceFirstChar(Char::uppercase), style = Type.Small)
+                    }
+                    Glyph(R.drawable.ic_chevron_right, Tone.Magenta, 26.dp)
+                }
+            }
         }
         main.forEach { service ->
             if (service.code == WASH_BY_WEIGHT) {
@@ -846,7 +1041,7 @@ private fun ReceivedScreen(ticketId: String) {
         val waiting = ticket.order.bookletSerial == null && ticket.order.dailyNumber < 0
         var offline by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(4_000)
+            delay(4_000)
             offline = true
         }
         Column(
@@ -860,7 +1055,7 @@ private fun ReceivedScreen(ticketId: String) {
             }
             // El número es lo único que hay que mirar: ocupa el bloque más grande.
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Tone.Magenta)) {
-                Bubbles(Modifier.matchParentSize(), Tone.Blanco, count = 10, biggest = 14.dp)
+                Water(Modifier.matchParentSize(), level = 0.42f, bubbles = 11, biggest = 13.dp)
                 Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Tag(if (waiting && !offline) "…" else ticket.folio, ticket.folioHint, Tone.Tinta, Tone.Blanco, height = 132.dp, on = Tone.Magenta)
                     Spacer(Modifier.height(22.dp))

@@ -88,6 +88,7 @@ import gt.lavaliente.app.ui.kit.SectionTitle
 import gt.lavaliente.app.ui.kit.Sheet
 import gt.lavaliente.app.ui.kit.Stepper
 import gt.lavaliente.app.ui.kit.rememberSpot
+import gt.lavaliente.app.ui.kit.rememberTop
 import gt.lavaliente.app.ui.live
 import gt.lavaliente.app.ui.theme.Tone
 import gt.lavaliente.app.ui.theme.Type
@@ -289,7 +290,7 @@ private fun SaleSheet(sale: Sale, closed: Boolean, onClose: () -> Unit) {
                 val done = core.till.cancelSale(sale, "Anulada en el mostrador")
                 notices.done("Venta de ${sale.sale.total.quetzales()} anulada.", done.undo)
             }
-        }, onClose)
+        }, onClose, icon = R.drawable.f_bolsa)
         return
     }
     Sheet("Venta de ${sale.sale.total.quetzales()}", onClose) {
@@ -599,7 +600,12 @@ fun PickCustomerSheet(onClose: () -> Unit, onPick: (String?) -> Unit) {
     val found = remember(all, text) { Customers.filter(all.filter { it.isActive }, normalized(text)).take(20) }
     Sheet("¿Quién?", onClose) {
         SearchBox(text, { text = it }, "Nombre o teléfono")
-        LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (found.isEmpty()) {
+            Nobody(text, "No hace falta registrarlo: la venta se guarda igual.") {
+                QuietButton("Vender sin anotar a nadie", { onPick(null); onClose() }, Modifier.fillMaxWidth())
+            }
+        }
+        LazyColumn(Modifier.heightIn(max = 380.dp), rememberTop(text), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(found, key = { it.id }) { PersonRow(it) { onPick(it.id); onClose() } }
         }
     }

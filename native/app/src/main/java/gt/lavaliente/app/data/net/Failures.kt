@@ -14,7 +14,9 @@ class Refused(val status: Int, val detail: String) : Exception(detail)
 class SessionOver : Exception("session over")
 
 /** Un problema dicho de una vez en español, para mostrarlo tal cual. */
-class Problem(message: String) : Exception(message)
+open class Problem(message: String) : Exception(message)
+
+class WrongPassword : Problem("El usuario o la contraseña no coinciden.")
 
 fun Throwable.friendly(): String = when (this) {
     is Problem -> message.orEmpty()

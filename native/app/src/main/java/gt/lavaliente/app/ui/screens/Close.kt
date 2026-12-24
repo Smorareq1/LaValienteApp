@@ -267,7 +267,7 @@ private fun BillSheet(bill: Long, initial: Int, onClose: () -> Unit, onDone: (In
             Text("$count", Modifier.weight(1f), style = Type.Huge, color = if (count == 0) Tone.Gris else Tone.Tinta)
             Text((bill * count).quetzales(), style = Type.Big, color = Tone.Magenta)
         }
-        gt.lavaliente.app.ui.kit.Pad(text, { text = it.replace(".", "") }, maxUnits = 3)
+        gt.lavaliente.app.ui.kit.Pad(text, { text = it }, maxUnits = 3, whole = true)
         BigButton("Listo", { onDone(count); onClose() })
     }
 }
