@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La base va cifrada con una llave que no puede salir de este teléfono: una
+     copia en otro aparato no se podría abrir. Lo que importa está en el servidor. -->
+<data-extraction-rules>
+    <cloud-backup><exclude domain="root" /></cloud-backup>
+    <device-transfer><exclude domain="root" /></device-transfer>
+</data-extraction-rules>

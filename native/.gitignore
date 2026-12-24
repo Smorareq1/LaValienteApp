@@ -1,0 +1,10 @@
+.gradle/
+.kotlin/
+.idea/
+build/
+local.properties
+*.iml
+# Firma de publicación: nunca en el repositorio, que es público.
+keystore.properties
+*.jks
+*.keystore

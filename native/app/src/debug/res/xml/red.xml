@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Solo en la versión para programar: el backend puede estar en la computadora
+     de al lado, sin certificado (http://192.168.x.x:8000). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

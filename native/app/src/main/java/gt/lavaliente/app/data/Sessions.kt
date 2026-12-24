@@ -1,0 +1,169 @@
+package gt.lavaliente.app.data
+
+import android.util.Base64
+import gt.lavaliente.app.core.Access
+import gt.lavaliente.app.data.net.Api
+import gt.lavaliente.app.data.net.JSON
+import gt.lavaliente.app.data.net.Offline
+import gt.lavaliente.app.data.net.Problem
+import gt.lavaliente.app.data.net.Refused
+import gt.lavaliente.app.data.net.str
+import gt.lavaliente.app.data.net.strings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+
+@Serializable
+data class Profile(
+    val id: String,
+    val username: String,
+    val fullName: String?,
+    val roles: List<String>,
+    val granted: List<String>,
+    val denied: List<String>,
+) {
+    val access: Access get() = Access(granted.toSet(), denied.toSet())
+    val shownName: String get() = fullName?.takeIf(String::isNotBlank) ?: username
+}
+
+sealed interface Session {
+    data object Starting : Session
+    data class SignedOut(val username: String? = null, val notice: String? = null) : Session
+    data class Active(val profile: Profile) : Session
+}
+
+/**
+ * Quién está usando el teléfono.
+ *
+ * Una vez adentro, se sigue adentro aunque no haya señal. Si alguien sale y
+ * quiere volver a entrar sin internet, se compara contra la huella de la última
+ * contraseña que el servidor aceptó en este mismo teléfono, por un mes a lo más.
+ */
+class Sessions(private val vault: Vault, private val api: Api) {
+    private val state = MutableStateFlow<Session>(Session.Starting)
+    val current: StateFlow<Session> = state
+
+    /** Solo en memoria: deja subir los cambios cuando vuelve la señal después de
+     *  una entrada sin internet. */
+    private var pending: Pair<String, String>? = null
+
+    val profile: Profile? get() = (state.value as? Session.Active)?.profile
+
+    init {
+        api.onSessionOver = {
+            val username = profile?.username
+            if (pending == null) {
+                vault.remove(PROFILE)
+                state.value = Session.SignedOut(username, "Por seguridad, escribí tu contraseña otra vez. No se perdió nada.")
+            }
+        }
+    }
+
+    fun restore() {
+        val saved = vault.get(PROFILE)?.let { runCatching { JSON.decodeFromString<Profile>(it) }.getOrNull() }
+        state.value = if (saved != null && api.signedIn) Session.Active(saved) else Session.SignedOut(vault.get(LAST))
+    }
+
+    suspend fun signIn(identifier: String, password: String) {
+        val name = identifier.trim().lowercase()
+        val profile = try {
+            profileOf(api.signIn(name, password))
+        } catch (error: Offline) {
+            offline(name, password) ?: throw Problem("Sin internet. La primera vez en este teléfono hay que entrar con señal.")
+        } catch (error: Refused) {
+            if (error.status == 401) {
+                vault.remove(verifierKey(name))
+                throw Problem("El usuario o la contraseña no coinciden.")
+            }
+            throw error
+        }
+        if (api.signedIn) remember(name, password, profile)
+        vault.put(LAST, profile.username)
+        state.value = Session.Active(profile)
+    }
+
+    /** Antes de sincronizar: si se entró sin señal, ahora sí se pide la sesión. */
+    suspend fun ensureOnline() {
+        val (name, password) = pending ?: return
+        if (api.signedIn) return
+        try {
+            val profile = profileOf(api.signIn(name, password))
+            remember(name, password, profile)
+            state.value = Session.Active(profile)
+        } catch (error: Refused) {
+            pending = null
+            vault.remove(PROFILE, verifierKey(name))
+            state.value = Session.SignedOut(name, "La contraseña cambió. Escribí la nueva para seguir.")
+            throw error
+        }
+    }
+
+    /** Los permisos pudieron cambiar desde la última vez que se abrió la app. */
+    suspend fun refreshProfile() {
+        val fresh = profileOf(api.getObject("auth/me"))
+        if (fresh != profile) {
+            vault.put(PROFILE, JSON.encodeToString(Profile.serializer(), fresh))
+            state.value = Session.Active(fresh)
+        }
+    }
+
+    suspend fun signOut(notice: String? = null) {
+        val username = profile?.username
+        pending = null
+        vault.remove(PROFILE)
+        api.signOut()
+        state.value = Session.SignedOut(username, notice)
+    }
+
+    private suspend fun remember(name: String, password: String, profile: Profile) {
+        pending = null
+        vault.put(PROFILE, JSON.encodeToString(Profile.serializer(), profile))
+        withContext(Dispatchers.Default) {
+            val salt = ByteArray(16).also(SecureRandom()::nextBytes)
+            val verifier = Verifier(encode(salt), encode(hash(password, salt)), System.currentTimeMillis(), profile)
+            vault.put(verifierKey(name), JSON.encodeToString(Verifier.serializer(), verifier))
+        }
+    }
+
+    private suspend fun offline(name: String, password: String): Profile? = withContext(Dispatchers.Default) {
+        val saved = vault.get(verifierKey(name))?.let { runCatching { JSON.decodeFromString<Verifier>(it) }.getOrNull() }
+            ?: return@withContext null
+        if (System.currentTimeMillis() - saved.at > OFFLINE_DAYS * 86_400_000L) return@withContext null
+        val same = MessageDigest.isEqual(hash(password, decode(saved.salt)), decode(saved.hash))
+        if (!same) throw Problem("El usuario o la contraseña no coinciden.")
+        pending = name to password
+        saved.profile
+    }
+
+    private fun hash(password: String, salt: ByteArray): ByteArray =
+        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(PBEKeySpec(password.toCharArray(), salt, 100_000, 256)).encoded
+
+    private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    private fun decode(text: String) = Base64.decode(text, Base64.NO_WRAP)
+
+    @Serializable
+    private data class Verifier(val salt: String, val hash: String, val at: Long, val profile: Profile)
+
+    private companion object {
+        const val PROFILE = "profile"
+        const val LAST = "last_user"
+        const val OFFLINE_DAYS = 30
+        fun verifierKey(name: String) = "offline_$name"
+        fun profileOf(json: JsonObject) = Profile(
+            id = json.str("id")!!,
+            username = json.str("username")!!,
+            fullName = json.str("full_name"),
+            roles = json.strings("roles"),
+            granted = json.strings("permissions"),
+            denied = json.strings("denied_permissions"),
+        )
+    }
+}
