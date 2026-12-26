@@ -71,6 +71,8 @@ android {
             // publicar en silencio contra el backend de desarrollo.
             buildConfigField("String", "API_BASE_URL", "\"${apiBaseUrl("prod.json", "https://falta-prod-json.invalid")}\"")
             ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+            // Con -Pemulador también corre en el emulador, que con lo de arriba se cierra al abrir.
+            if (providers.gradleProperty("emulador").isPresent) ndk { abiFilters += "x86_64" }
             // Sin llave propia se firma con la de depuración, para poder instalar
             // y probar. Ver README: hay que crear la definitiva antes de repartirla.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")

@@ -10,4 +10,4 @@ keystore.properties
 *.keystore
 
 # Usuarios y contraseñas para probar: a la mano junto a la llave, pero solo en esta computadora.
-usuarios-de-prueba.md
+usuarios-de-*.md

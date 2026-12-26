@@ -22,6 +22,9 @@ Hace falta JDK 17 o más nuevo y el SDK de Android (plataforma 36).
 | `prueba` | Valiente Prueba (`gt.lavaliente.app.prueba`) | `../dev.json` | Medir y revisar lo que se va a entregar, también en emulador |
 | `release` | La Valiente (`gt.lavaliente.app`) | `../prod.json` | Los teléfonos del negocio |
 
+La `release` solo trae el código para teléfonos, así que en el emulador se cierra al abrir. Para probarla ahí:
+`.\gradlew.bat :app:assembleRelease -Pemulador`. Esa no se publica.
+
 Las tres conviven en el mismo teléfono.
 
 Los usuarios y contraseñas para probar contra el backend de desarrollo se anotan en
