@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="atajo_recibir">Recibir ropa</string>
+    <string name="atajo_entregar">Entregar ropa</string>
+    <string name="atajo_gasto">Anotar gasto</string>
+</resources>

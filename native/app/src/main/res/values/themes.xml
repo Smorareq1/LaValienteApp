@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fondo">#F6F5F8</color>
+    <color name="fucsia">#C70F75</color>
+    <style name="Theme.Valiente" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fondo</item>
+        <item name="android:colorPrimary">@color/fucsia</item>
+        <item name="android:colorAccent">@color/fucsia</item>
+    </style>
+    <style name="Theme.Valiente.Inicio" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/fondo</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/portada</item>
+        <item name="postSplashScreenTheme">@style/Theme.Valiente</item>
+    </style>
+</resources>
