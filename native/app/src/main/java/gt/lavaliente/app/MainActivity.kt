@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
             LocalAccess provides access,
             LocalToday provides rememberToday(),
             LocalFloor provides remember { Floor() },
+            LocalFinished provides remember(core) { Finished() },
         ) {
             Box(Modifier.fillMaxSize().background(Tone.Fondo)) {
                 when (val now = session) {
@@ -147,6 +148,7 @@ class MainActivity : ComponentActivity() {
             screen<ReceiveRoute>(nav) { entry -> entry.toRoute<ReceiveRoute>().let { ReceiveScreen(it.ticketId, it.customerId) } }
             screen<DeliverRoute>(nav) { DeliverScreen() }
             screen<HandRoute>(nav) { HandScreen(it.toRoute<HandRoute>().ticketId) }
+            screen<AssignRoute>(nav) { entry -> entry.toRoute<AssignRoute>().let { AssignScreen(it.ticketId, it.finish) } }
             screen<TicketRoute>(nav) { entry -> entry.toRoute<TicketRoute>().let { TicketScreen(it.ticketId, it.pay) } }
             screen<ExpenseRoute>(nav) { ExpenseScreen(it.toRoute<ExpenseRoute>().expenseId) }
             screen<SellRoute>(nav) { SellScreen() }
@@ -163,6 +165,7 @@ class MainActivity : ComponentActivity() {
             screen<StaffAdminRoute>(nav) { StaffAdminScreen() }
             screen<ReportsRoute>(nav) { ReportsScreen() }
             screen<ServicesRoute>(nav) { ServicesScreen() }
+            screen<ServiceRoute>(nav) { ServiceScreen(it.toRoute<ServiceRoute>().serviceId) }
             screen<GarmentsRoute>(nav) { GarmentsScreen() }
             screen<PromotionsRoute>(nav) { PromotionsScreen() }
             screen<UsersRoute>(nav) { UsersScreen() }
@@ -172,6 +175,7 @@ class MainActivity : ComponentActivity() {
             screen<SettingsRoute>(nav) { SettingsScreen() }
             screen<PendingRoute>(nav) { PendingScreen() }
         }
+        FinishedSheet()
     }
 
     /** Mantener presionado el icono lleva directo a lo de todos los días. */

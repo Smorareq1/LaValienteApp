@@ -8,6 +8,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class ReceiveRoute(val ticketId: String? = null, val customerId: String? = null)
 @Serializable data object DeliverRoute
 @Serializable data class HandRoute(val ticketId: String)
+/** Decir qué se le hace a la ropa que solo se recibió. Con [finish], para marcarla lista. */
+@Serializable data class AssignRoute(val ticketId: String, val finish: Boolean = false)
 @Serializable data class TicketRoute(val ticketId: String, val pay: Boolean = false)
 @Serializable data class ExpenseRoute(val expenseId: String? = null)
 @Serializable data object SellRoute
@@ -24,6 +26,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object StaffAdminRoute
 @Serializable data object ReportsRoute
 @Serializable data object ServicesRoute
+@Serializable data class ServiceRoute(val serviceId: String)
 @Serializable data object GarmentsRoute
 @Serializable data object PromotionsRoute
 @Serializable data object UsersRoute

@@ -77,6 +77,10 @@ fun urgentServiceId(): String? = LocalCore.current.catalog.data.value.services.f
 fun MoneyState(ticket: Ticket) {
     when {
         ticket.stage == Stage.CANCELLED -> Pill("Anulada", Tone.Rojo, Tone.RojoSoft)
+        ticket.needsServices -> {
+            Pill("Sin servicios", Tone.Cielo, Tone.CieloSoft)
+            if (ticket.paid > 0) Pill("Dejó ${ticket.paid.quetzales()}", Tone.Verde, Tone.VerdeSoft)
+        }
         ticket.balance > 0 -> Pill("Debe ${ticket.balance.quetzales()}", Tone.Ambar, Tone.AmbarSoft)
         ticket.balance < 0 && ticket.stage.isOpen -> Pill("Devolver ${(-ticket.balance).quetzales()}", Tone.Cielo, Tone.CieloSoft)
         else -> Pill("Pagada", Tone.Verde, Tone.VerdeSoft)
@@ -132,9 +136,11 @@ fun TicketRow(
 /** Efectivo o transferencia. Con transferencia se puede guardar el número. */
 @Composable
 fun MethodPicker(method: Method, onMethod: (Method) -> Unit, modifier: Modifier = Modifier) {
+    // En un teléfono angosto, o con la letra grande, el dibujo partía «Transferencia» en dos.
+    val roomy = LocalConfiguration.current.let { it.screenWidthDp / it.fontScale } >= 380
     Segments(
         Method.entries, method, { it.label }, onMethod, modifier,
-        icon = { if (it == Method.CASH) R.drawable.f_billete else R.drawable.f_banco },
+        icon = if (roomy) ({ if (it == Method.CASH) R.drawable.f_billete else R.drawable.f_banco }) else null,
     )
 }
 

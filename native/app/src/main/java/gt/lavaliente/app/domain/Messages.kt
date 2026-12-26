@@ -24,11 +24,18 @@ const val BUSINESS = "Lavandería La Valiente"
 private fun balanceLine(ticket: Ticket): String = when {
     ticket.balance > 0 && ticket.paid > 0 -> "Total ${ticket.order.total.quetzales()}, ya dejó ${ticket.paid.quetzales()}. *Saldo: ${ticket.balance.quetzales()}*"
     ticket.balance > 0 -> "*Total: ${ticket.order.total.quetzales()}*"
-    ticket.balance < 0 && ticket.stage != Stage.DELIVERED -> "Pagado. Le devolvemos ${(-ticket.balance).quetzales()} al recoger."
-    else -> "*Ya está pagado.*"
+    ticket.balance < 0 && ticket.stage != Stage.DELIVERED ->
+        "Total ${ticket.order.total.quetzales()}, ya dejó ${ticket.paid.quetzales()}. *Le devolvemos ${(-ticket.balance).quetzales()} al recoger.*"
+    else -> "Total ${ticket.order.total.quetzales()}. *Ya está pagado.*"
 }
 
-/** El comprobante que se manda al recibir la ropa. */
+/**
+ * El comprobante: qué dejó, y qué se le hizo.
+ *
+ * Mientras la ropa está en la tienda no lleva precios. El total se dice cuando está
+ * lista ([readyMessage]), que es cuando ya se sabe; un número antes de tiempo es
+ * una discusión al recoger.
+ */
 fun receiptMessage(ticket: Ticket, garmentName: (String) -> String): String = buildString {
     appendLine("*$BUSINESS*")
     appendLine("Boleta *${ticket.folio}*")
@@ -40,23 +47,36 @@ fun receiptMessage(ticket: Ticket, garmentName: (String) -> String): String = bu
         appendLine(if (ticket.pieces == 1) "Es 1 prenda." else "Son ${ticket.pieces} prendas.")
     }
     appendLine()
+    if (ticket.stage.isOpen) {
+        if (ticket.charges.isNotEmpty()) {
+            appendLine("Lo que le vamos a hacer:")
+            ticket.charges.forEach { appendLine(chargeLabel(it.description, it.quantity)) }
+            appendLine()
+        }
+        if (ticket.paid > 0) appendLine(if (ticket.charges.isNotEmpty() && ticket.balance <= 0) "*Ya está pagado.*" else "Dejó ${ticket.paid.quetzales()} a cuenta.")
+        appendLine("Le avisamos cuando esté lista.")
+        append("Guarde este mensaje para recoger su ropa. ¡Gracias!")
+        return@buildString
+    }
     ticket.charges.forEach { appendLine("${chargeLabel(it.description, it.quantity)}: ${it.amount.quetzales()}") }
     ticket.discounts.forEach { appendLine("${it.description}: -${it.amount.quetzales()}") }
     appendLine()
     appendLine(balanceLine(ticket))
-    val left = ticket.order.deliveredAt
-    if (ticket.stage == Stage.DELIVERED && left != null) {
-        append("Entregada el ${Days.of(left).long()}. ¡Gracias por su confianza!")
-    } else {
-        append("Guarde este mensaje para recoger su ropa. ¡Gracias!")
-    }
+    ticket.order.deliveredAt?.let { append("Entregada el ${Days.of(it).long()}. ¡Gracias por su confianza!") }
 }
 
-/** El aviso de que ya puede pasar. */
+/** El aviso de que ya puede pasar: qué se le hizo a su ropa y cuánto es. */
 fun readyMessage(ticket: Ticket): String = buildString {
     appendLine("Hola ${firstName(ticket.name)}, le saluda $BUSINESS.")
     appendLine("Su ropa ya está lista. Boleta *${ticket.folio}*.")
-    appendLine(balanceLine(ticket))
+    if (ticket.charges.isNotEmpty()) {
+        appendLine()
+        appendLine("Lo que le hicimos:")
+        ticket.charges.forEach { appendLine(chargeLabel(it.description, it.quantity)) }
+        ticket.discounts.forEach { appendLine("${it.description}: -${it.amount.quetzales()}") }
+        appendLine()
+        appendLine(balanceLine(ticket))
+    }
     append("¡Le esperamos!")
 }
 

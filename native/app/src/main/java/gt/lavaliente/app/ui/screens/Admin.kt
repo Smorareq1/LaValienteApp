@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -32,6 +34,7 @@ import gt.lavaliente.app.core.capitalized
 import gt.lavaliente.app.core.friendly
 import gt.lavaliente.app.core.normalized
 import gt.lavaliente.app.core.phoneLabel
+import gt.lavaliente.app.core.plural
 import gt.lavaliente.app.core.properName
 import gt.lavaliente.app.core.quantity
 import gt.lavaliente.app.core.quetzales
@@ -49,12 +52,20 @@ import gt.lavaliente.app.data.net.list
 import gt.lavaliente.app.data.net.str
 import gt.lavaliente.app.data.net.strings
 import gt.lavaliente.app.domain.OVERTIME_RATE
+import gt.lavaliente.app.domain.OptionDraft
+import gt.lavaliente.app.domain.byPieces
+import gt.lavaliente.app.domain.chained
 import gt.lavaliente.app.domain.clock
 import gt.lavaliente.app.domain.isTiered
 import gt.lavaliente.app.domain.isVariable
+import gt.lavaliente.app.domain.optionDrafts
+import gt.lavaliente.app.domain.plusRange
+import gt.lavaliente.app.domain.rangeLabel
 import gt.lavaliente.app.domain.rateOn
+import gt.lavaliente.app.domain.reach
 import gt.lavaliente.app.domain.serviceCodes
 import gt.lavaliente.app.domain.wire
+import gt.lavaliente.app.domain.withoutRange
 import gt.lavaliente.app.ui.LocalContainer
 import gt.lavaliente.app.ui.LocalCore
 import gt.lavaliente.app.ui.LocalNav
@@ -136,12 +147,12 @@ private fun AdminPage(title: String, add: String?, onAdd: () -> Unit, content: @
 @Composable
 fun ServicesScreen() {
     val core = LocalCore.current
+    val nav = LocalNav.current
     val catalog by core.catalog.data.live(core.catalog.data.value)
     val book = remember(catalog) { catalog.book(Days.today().toString()) }
-    var open by rememberSaveable { mutableStateOf<String?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     AdminPage("Servicios y precios", "Agregar un servicio", { adding = true }) {
-        Text("Tocá uno para cambiarle el precio. Las boletas ya hechas no cambian.", style = Type.Body, color = Tone.Gris)
+        Text("Tocá uno para cambiarle el nombre, el precio o las opciones. Las boletas ya hechas no cambian.", style = Type.Body, color = Tone.Gris)
         val (active, off) = catalog.services.partition { it.isActive }
         Panel {
             active.forEachIndexed { index, service ->
@@ -153,7 +164,7 @@ fun ServicesScreen() {
                     prices.min() == prices.max() -> prices.first().quetzales()
                     else -> "${prices.min().quetzales()} a ${prices.max().quetzales()}"
                 }
-                LinkRow(serviceIcon(service.code), service.name, { open = service.id }, if (service.isVariable) "El precio se decide cada vez" else null, value = value)
+                LinkRow(serviceIcon(service.code), service.name, { nav.open(ServiceRoute(service.id)) }, if (service.isVariable) "El precio se decide cada vez" else null, value = value)
             }
         }
         if (off.isNotEmpty()) {
@@ -161,62 +172,283 @@ fun ServicesScreen() {
             Panel {
                 off.forEachIndexed { index, service ->
                     if (index > 0) Rule()
-                    LinkRow(serviceIcon(service.code), service.name, { open = service.id })
+                    LinkRow(serviceIcon(service.code), service.name, { nav.open(ServiceRoute(service.id)) })
                 }
             }
         }
     }
-    catalog.services.firstOrNull { it.id == open }?.let { service ->
-        ServiceSheet(service, catalog.options.filter { it.serviceTypeId == service.id }) { open = null }
-    }
     if (adding) NewServiceSheet(catalog.services.map { it.code }) { adding = false }
 }
 
+private const val NAME = "nombre"
+private const val UNIT = "unidad"
+private const val PRICE = "precio"
+private const val ADD = "nueva"
+
+/**
+ * Todo lo que se le puede cambiar a un servicio.
+ *
+ * Cada cosa se guarda al terminar de cambiarla: no hay un «guardar» final que
+ * olvidar. Las opciones viajan todas juntas, porque mover el rango de una mueve
+ * dónde empieza la que sigue.
+ */
 @Composable
-private fun ServiceSheet(service: ServiceType, options: List<ServiceOption>, onClose: () -> Unit) {
+fun ServiceScreen(serviceId: String) {
     val core = LocalCore.current
+    val nav = LocalNav.current
     val change = rememberChange()
-    val book = core.catalog.today()
-    var name by rememberSaveable { mutableStateOf(service.name) }
-    var pricing by remember { mutableStateOf<ServiceOption?>(null) }
-    var single by rememberSaveable { mutableStateOf(false) }
-    if (pricing != null || single) {
-        val option = pricing
-        PriceSheet(option?.name ?: service.name, book.price(service, option) ?: 0, { pricing = null; single = false }) { price ->
-            onClose()
-            change("${option?.name ?: service.name} ahora cuesta ${price.quetzales()}.") {
-                post(
-                    "catalog/service-types/${service.id}/prices",
-                    jsonOf("price" to Fixed2.wire(price), "valid_from" to Days.today(), "service_option_id" to option?.id),
-                )
-            }
-        }
+    val catalog by core.catalog.data.live(core.catalog.data.value)
+    val service = catalog.services.firstOrNull { it.id == serviceId }
+    if (service == null) {
+        Page("Servicio", { nav.back() }) { Empty(R.drawable.f_etiqueta, "Este servicio ya no está", "Puede que se haya quitado al ponerse al día con el sistema.") }
         return
     }
-    Sheet(service.name, onClose) {
-        when {
-            service.isVariable -> Text("El precio de este servicio se escribe en cada boleta.", style = Type.Body, color = Tone.Gris)
-            service.isTiered -> options.filter { it.isActive }.forEach { option ->
-                QuietButton("${option.name}: ${book.price(service, option)?.quetzales() ?: "sin precio"}", { pricing = option }, Modifier.fillMaxWidth(), Tone.Tinta, R.drawable.f_lapiz)
+    val book = remember(catalog) { catalog.book(Days.today().toString()) }
+    val options = remember(catalog, service) { optionDrafts(service, book) }
+    val pieces = service.isTiered && byPieces(service, catalog.options.filter { it.serviceTypeId == service.id && it.isActive })
+    // Qué se está cambiando: una de las palabras de arriba, o el id de la opción.
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var back by remember { mutableStateOf<OptionDraft?>(null) }
+
+    fun offer(list: List<OptionDraft>, said: String) = change(said) {
+        put(
+            "catalog/service-types/$serviceId/options",
+            jsonOf(
+                "options" to list.map {
+                    jsonOf("id" to it.id, "name" to it.fullName, "min_quantity" to it.min, "max_quantity" to it.max, "price" to it.price?.takeIf { cents -> cents > 0 }?.let(Fixed2::wire))
+                },
+            ),
+        )
+    }
+
+    AdminPage(service.name, if (!service.isTiered) null else if (pieces) "Agregar otra cantidad" else "Agregar otra opción", { open = ADD }) {
+        if (!service.isActive) {
+            Note("Ya no se ofrece: no sale al recibir ropa.", icon = R.drawable.f_info) {
+                QuietButton("Ofrecerlo", { change("${service.name} vuelve a aparecer.") { patch("catalog/service-types/$serviceId", jsonOf("is_active" to true)) } }, fill = Tone.Blanco)
             }
-            else -> QuietButton(
-                "Precio: ${book.price(service, null)?.quetzales() ?: "sin precio"}" + (service.unitLabel?.let { " por $it" } ?: ""),
-                { single = true }, Modifier.fillMaxWidth(), Tone.Tinta, R.drawable.f_lapiz,
+        }
+        Panel {
+            LinkRow(R.drawable.f_lapiz, "Nombre", { open = NAME }, service.name)
+            if (!service.isTiered && !service.isVariable) {
+                Rule()
+                LinkRow(R.drawable.f_etiqueta, "Precio", { open = PRICE }, value = book.price(service, null)?.quetzales() ?: "Sin precio")
+                Rule()
+                LinkRow(R.drawable.f_peso, "Se cobra por cada", { open = UNIT }, service.unitLabel ?: "Sin decir")
+            }
+        }
+        if (service.isVariable) Text("El precio de este servicio se escribe en cada boleta.", style = Type.Body, color = Tone.Gris)
+        if (service.isTiered) {
+            SectionTitle(if (pieces) "Según cuántas piezas son" else "Opciones")
+            Panel {
+                options.forEachIndexed { index, option ->
+                    if (index > 0) Rule()
+                    LinkRow(
+                        serviceIcon(service.code), option.range?.capitalized() ?: option.name, { open = option.id }, option.name.takeIf { option.range != null && it.isNotBlank() },
+                        value = option.price?.quetzales() ?: "Sin precio",
+                    )
+                }
+                if (options.isEmpty()) Text("No tiene ninguna. Agregá una para poder cobrarlo.", Modifier.padding(16.dp), style = Type.Body, color = Tone.Gris)
+            }
+            val retired = if (pieces) emptyList() else catalog.options.filter { it.serviceTypeId == service.id && !it.isActive }
+            if (retired.isNotEmpty()) {
+                SectionTitle("Opciones que ya no se ofrecen")
+                Panel {
+                    retired.forEachIndexed { index, option ->
+                        if (index > 0) Rule()
+                        LinkRow(serviceIcon(service.code), option.name, { back = OptionDraft(option.id, option.name, book.price(service, option)) })
+                    }
+                }
+            }
+        }
+        if (service.isActive) {
+            Place(service, catalog.services.filter { it.isActive }, change)
+            QuietButton("Ya no lo ofrecemos", {
+                change("${service.name} ya no aparece al recibir ropa.") { patch("catalog/service-types/$serviceId", jsonOf("is_active" to false)) }
+            }, Modifier.fillMaxWidth(), Tone.Rojo)
+        }
+    }
+
+    val close = { open = null }
+    when (val what = open) {
+        null -> Unit
+        NAME -> NameSheet("¿Cómo se llama?", service.name, close, writing = true) { name ->
+            close()
+            change("Ahora se llama $name.") { patch("catalog/service-types/$serviceId", jsonOf("name" to name)) }
+        }
+        UNIT -> NameSheet("¿Se cobra por cada qué?", service.unitLabel.orEmpty(), close, extra = {
+            Text("Libra, prenda, aplicación… Se lee junto al precio.", style = Type.Small, color = Tone.Gris)
+        }, most = 30, raw = true, writing = true) { unit ->
+            close()
+            change("Guardado.") { patch("catalog/service-types/$serviceId", jsonOf("unit_label" to unit)) }
+        }
+        PRICE -> PriceSheet(service.name, book.price(service, null) ?: 0, close) { price ->
+            close()
+            change("${service.name} ahora cuesta ${price.quetzales()}.") {
+                post("catalog/service-types/$serviceId/prices", jsonOf("price" to Fixed2.wire(price), "valid_from" to Days.today()))
+            }
+        }
+        else -> {
+            val index = options.indexOfFirst { it.id == what }.takeIf { it >= 0 }
+            if (index != null || what == ADD) {
+                val done = { list: List<OptionDraft>, said: String -> close(); offer(list, said) }
+                key(what) { if (pieces) RangeSheet(options, index, close, done) else OptionSheet(options, index, close, done) }
+            }
+        }
+    }
+    back?.let { option ->
+        if (option.price == null) {
+            PriceSheet(option.name, 0, { back = null }) { price -> back = null; offer(options + option.copy(price = price), "${option.name} vuelve a aparecer.") }
+        } else {
+            Ask(
+                "¿Volver a ofrecer «${option.name}»?", "Va a costar ${option.price.quetzales()}, como antes.", "Sí, ofrecerla",
+                { offer(options + option, "${option.name} vuelve a aparecer.") }, { back = null }, color = Tone.Magenta, icon = R.drawable.f_etiqueta,
             )
         }
-        Field(name, { name = it.take(120) }, "Nombre", action = ImeAction.Done)
-        if (name.trim() != service.name) {
-            BigButton("Guardar el nombre", {
-                onClose()
-                change("Nombre guardado.") { patch("catalog/service-types/${service.id}", jsonOf("name" to name.trim())) }
-            }, enabled = name.isNotBlank())
+    }
+}
+
+/** En qué lugar sale al recibir ropa. Lo que más piden conviene que esté arriba. */
+@Composable
+private fun Place(service: ServiceType, shown: List<ServiceType>, change: (String, suspend Api.() -> Unit) -> Unit) {
+    val at = shown.indexOfFirst { it.id == service.id }
+    if (at < 0 || shown.size < 2) return
+    fun move(to: Int) {
+        val order = shown.toMutableList().apply { add(to, removeAt(at)) }
+        change("${service.name} sale en el lugar ${to + 1}.") {
+            // Solo los que cambian de lugar: lo normal es que sean dos.
+            order.forEachIndexed { index, item -> if (item.sortOrder != index) patch("catalog/service-types/${item.id}", jsonOf("sort_order" to index)) }
         }
-        QuietButton(if (service.isActive) "Ya no lo ofrecemos" else "Volver a ofrecerlo", {
-            onClose()
-            change(if (service.isActive) "${service.name} ya no aparece al recibir ropa." else "${service.name} vuelve a aparecer.") {
-                patch("catalog/service-types/${service.id}", jsonOf("is_active" to !service.isActive))
+    }
+    Panel(padding = PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Lugar en la lista", style = Type.Strong)
+                Text("Sale de ${at + 1} entre ${shown.size}", style = Type.Small, color = Tone.Gris)
             }
-        }, Modifier.fillMaxWidth(), if (service.isActive) Tone.Rojo else Tone.Verde)
+            if (at > 0) IconAction(R.drawable.ic_arriba, "Subirlo", Tone.Magenta) { move(at - 1) }
+            if (at < shown.lastIndex) IconAction(R.drawable.ic_abajo, "Bajarlo", Tone.Magenta) { move(at + 1) }
+        }
+    }
+}
+
+/** Una opción con nombre: el tamaño de la tina, los minutos de la secadora. */
+@Composable
+private fun OptionSheet(options: List<OptionDraft>, index: Int?, onClose: () -> Unit, onDone: (List<OptionDraft>, String) -> Unit) {
+    val option = index?.let(options::get)
+    var name by rememberSaveable { mutableStateOf(option?.name.orEmpty()) }
+    var price by rememberSaveable { mutableStateOf(PadText.of(option?.price ?: 0)) }
+    val value = PadText.value(price)
+    val repeated = options.filterIndexed { at, _ -> at != index }.any { normalized(it.name) == normalized(name) }
+    fun move(to: Int) = onDone(options.toMutableList().apply { add(to, removeAt(index!!)) }, "${option!!.name} cambió de lugar.")
+    Sheet(option?.name ?: "Otra opción", onClose) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Field(name, { name = it.take(100) }, "Nombre", placeholder = "Grande, 40 minutos…", eager = true, error = if (repeated) "Ya hay una que se llama así." else null)
+            Field(price, { price = decimal(it) }, "Precio en quetzales", placeholder = "25", keyboard = KeyboardType.Decimal, action = ImeAction.Done)
+            if (index != null && options.size > 1) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuietButton("Subirla", { move(index - 1) }, Modifier.weight(1f), icon = R.drawable.ic_arriba, enabled = index > 0)
+                    QuietButton("Bajarla", { move(index + 1) }, Modifier.weight(1f), icon = R.drawable.ic_abajo, enabled = index < options.lastIndex)
+                }
+            }
+        }
+        val changed = option == null || name.trim() != option.name || value != option.price
+        val said = name.trim().capitalized()
+        BigButton(
+            when {
+                name.isBlank() -> "Escribí el nombre"
+                value <= 0 -> "Escribí el precio"
+                changed -> "Guardar"
+                else -> "Sin cambios"
+            },
+            {
+                val new = OptionDraft(option?.id, said, value)
+                onDone(if (index == null) options + new else options.toMutableList().also { it[index] = new }, "$said: ${value.quetzales()}.")
+            },
+            enabled = name.isNotBlank() && !repeated && value > 0 && changed,
+        )
+        if (index != null && options.size > 1) {
+            QuietButton("Ya no la ofrecemos", { onDone(options - options[index], "${options[index].name} ya no aparece.") }, Modifier.fillMaxWidth(), Tone.Rojo)
+        }
+    }
+}
+
+/**
+ * Una opción que depende de cuántas piezas son. Solo se dice hasta dónde llega: el
+ * principio sale de la de antes, y la que sigue se corre sola.
+ */
+@Composable
+private fun RangeSheet(options: List<OptionDraft>, index: Int?, onClose: () -> Unit, onDone: (List<OptionDraft>, String) -> Unit) {
+    val option = index?.let(options::get)
+    val previous = if (index == null) options.lastOrNull() else null
+    // La última no tenía tope: para agregar otra hay que decir dónde se parte.
+    val splits = previous != null && previous.max == null
+    val last = index == null || index == options.lastIndex
+    var from by rememberSaveable { mutableStateOf("") }
+    var upTo by rememberSaveable { mutableStateOf(option?.max?.toString().orEmpty()) }
+    var endless by rememberSaveable { mutableStateOf(if (option != null) option.max == null else splits) }
+    var price by rememberSaveable { mutableStateOf(PadText.of(option?.price ?: 0)) }
+    var name by rememberSaveable { mutableStateOf(option?.name.orEmpty()) }
+    var removing by rememberSaveable { mutableStateOf(false) }
+
+    val start = option?.min ?: if (splits) from.toIntOrNull() else (previous?.max ?: 0) + 1
+    val end = if (endless && last) null else upTo.toIntOrNull()
+    val reach = index?.let(options::reach)
+    val value = PadText.value(price)
+    val wrongStart = if (splits && start != null && start <= (previous?.min ?: 1)) "Tiene que ser más de ${previous?.min ?: 1}." else null
+    val wrongEnd = when {
+        end == null || start == null -> null
+        end < start -> "Esta empieza en $start: no puede terminar antes."
+        reach != null && end > reach -> "Lo más es $reach, para que quede algo a la que sigue."
+        else -> null
+    }
+    val result = if (start == null) null else {
+        val new = OptionDraft(option?.id, name.trim(), value, start, end)
+        if (index == null) options.plusRange(start, new) else options.toMutableList().also { it[index] = new }.chained()
+    }
+    val said = rangeLabel(start, end)
+    val next = index?.let { options.getOrNull(it + 1) }
+
+    if (removing && index != null) {
+        val left = options.withoutRange(index)
+        val heir = next?.let { left[index] }
+        Ask(
+            "¿Quitar «${options[index].range}»?",
+            if (heir != null) "Esas piezas pasan a la que sigue, que queda de ${heir.range} por ${heir.price?.quetzales() ?: "sin precio"}." else "Al recibir ropa ya no va a salir esa cantidad.",
+            "Quitarla", { onDone(left, "${options[index].range!!.capitalized()} ya no aparece.") }, { removing = false },
+        )
+        return
+    }
+    Sheet(option?.range?.capitalized() ?: "Otra cantidad", onClose) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (splits) {
+                Field(from, { from = it.filter(Char::isDigit).take(4) }, "¿Desde cuántas piezas?", placeholder = "${(previous?.min ?: 1) + 5}", keyboard = KeyboardType.Number, eager = true, error = wrongStart)
+            } else {
+                val then = if (next != null && end != null && wrongEnd == null) " La que sigue, en ${end + 1}." else ""
+                Text("Empieza en ${plural(start ?: 1, "pieza")}.$then", style = Type.Body, color = Tone.Gris)
+            }
+            // Sin tope el campo se queda en su lugar, vacío: si se fuera, la hoja se encogería justo al tocar.
+            val open = endless && last
+            Field(
+                if (open) "" else upTo, { upTo = it.filter(Char::isDigit).take(4); endless = false }, "¿Hasta cuántas piezas?",
+                placeholder = if (open) "Sin tope" else "${(start ?: 1) + 5}", keyboard = KeyboardType.Number, eager = !splits, error = wrongEnd,
+            )
+            if (last) Choice("Sin tope: de ahí para arriba", endless, { endless = !endless }, Modifier.fillMaxWidth(), minHeight = 52.dp)
+            Field(price, { price = decimal(it) }, "Precio en quetzales", placeholder = "10", keyboard = KeyboardType.Decimal)
+            Field(name, { name = it.take(80) }, "Nombre, si le dicen de otra forma", placeholder = "Puede quedar vacío", action = ImeAction.Done)
+        }
+        val changed = option == null || end != option.max || value != option.price || name.trim() != option.name
+        BigButton(
+            when {
+                splits && start == null -> "Escribí desde cuántas piezas"
+                end == null && !(endless && last) -> "Escribí hasta cuántas piezas"
+                value <= 0 -> "Escribí el precio"
+                changed -> "Guardar: $said, ${value.quetzales()}"
+                else -> "Sin cambios"
+            },
+            { onDone(result!!, "${said!!.capitalized()}: ${value.quetzales()}.") },
+            enabled = result != null && wrongStart == null && wrongEnd == null && (end != null || (endless && last)) && value > 0 && changed,
+        )
+        if (index != null && options.size > 1) QuietButton("Quitar esta cantidad", { removing = true }, Modifier.fillMaxWidth(), Tone.Rojo)
     }
 }
 
@@ -343,11 +575,23 @@ private fun NamesScreen(title: String, add: String, hint: String, path: String, 
 }
 
 @Composable
-private fun NameSheet(title: String, initial: String, onClose: () -> Unit, extra: @Composable ColumnScope.() -> Unit = {}, onDone: (String) -> Unit) {
+private fun NameSheet(
+    title: String, initial: String, onClose: () -> Unit, extra: @Composable ColumnScope.() -> Unit = {},
+    most: Int = 80, raw: Boolean = false, writing: Boolean = false, onDone: (String) -> Unit,
+) {
     var name by rememberSaveable { mutableStateOf(initial) }
+    val focus = remember { FocusRequester() }
     Sheet(title, onClose) {
-        Field(name, { name = it.take(80) }, "Nombre", action = ImeAction.Done, eager = true)
-        BigButton("Guardar", { onDone(name.trim().capitalized()) }, enabled = name.isNotBlank() && name.trim() != initial)
+        // Quien tocó «Nombre» viene a escribir: el teclado sale solo aunque ya haya uno.
+        if (writing) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+        Field(
+            name, { name = it.take(most) }, if (raw) "Se cobra por" else "Nombre", action = ImeAction.Done, eager = true, focus = focus,
+            capitalize = if (raw) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
+        )
+        BigButton(
+            if (name.isBlank()) (if (raw) "Escribí por qué se cobra" else "Escribí el nombre") else if (name.trim() == initial) "Sin cambios" else "Guardar",
+            { onDone(name.trim().let { if (raw) it else it.capitalized() }) }, enabled = name.isNotBlank() && name.trim() != initial,
+        )
         extra()
     }
 }

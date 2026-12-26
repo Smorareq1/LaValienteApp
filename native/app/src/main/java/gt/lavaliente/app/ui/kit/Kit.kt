@@ -82,9 +82,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -469,11 +471,21 @@ fun Field(
     val own = remember { FocusRequester() }
     val target = focus ?: own
     if (eager) LaunchedEffect(Unit) { if (value.isEmpty()) runCatching { target.requestFocus() } }
+    // Con el texto solo, el cursor nace al principio: para corregir un nombre había que
+    // tocar otra vez el final. Así nace donde se sigue escribiendo.
+    var state by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    var told by remember(value) { mutableStateOf(value) }
     Column(modifier.fillMaxWidth()) {
         Text(label, Modifier.padding(bottom = 6.dp), style = Type.Strong)
         OutlinedTextField(
-            value = value,
-            onValueChange = onChange,
+            value = state.copy(text = value),
+            onValueChange = { new ->
+                state = new
+                if (told != new.text) {
+                    told = new.text
+                    onChange(new.text)
+                }
+            },
             modifier = Modifier.fillMaxWidth().heightIn(min = 62.dp).focusRequester(target)
                 .semantics { contentDescription = label },
             textStyle = Type.Head,

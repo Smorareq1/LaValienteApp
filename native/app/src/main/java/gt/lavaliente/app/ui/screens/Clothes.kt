@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import gt.lavaliente.app.R
@@ -43,6 +46,7 @@ import gt.lavaliente.app.ui.LocalContainer
 import gt.lavaliente.app.ui.LocalCore
 import gt.lavaliente.app.ui.LocalNav
 import gt.lavaliente.app.ui.LocalToday
+import gt.lavaliente.app.ui.kit.Choice
 import gt.lavaliente.app.ui.kit.Empty
 import gt.lavaliente.app.ui.kit.Glyph
 import gt.lavaliente.app.ui.kit.Gutter
@@ -72,6 +76,8 @@ fun ClothesTab(stage: Stage, onStage: (Stage) -> Unit) {
     val today = LocalToday.current
     val urgent = core.catalog.data.value.services.firstOrNull { it.code == URGENT }?.id
     val counts = open.orEmpty().groupingBy { it.stage }.eachCount()
+    var text by rememberSaveable { mutableStateOf("") }
+    var pending by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = Gutter, end = Gutter, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -83,7 +89,29 @@ fun ClothesTab(stage: Stage, onStage: (Stage) -> Unit) {
             )
         }
         if (stage != Stage.DELIVERED) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SearchBox(text, { text = it }, "Nombre o número de boleta", Modifier.padding(horizontal = Gutter))
+        }
+        if (stage != Stage.DELIVERED && text.isNotBlank()) {
+            // Se busca en toda la ropa de la tienda: quien busca un nombre no sabe en qué va.
+            // Primero la de esta lista, y de esa la que falta por decir qué se le hace.
+            val found = open?.let { match(it, text) }?.sortedWith(
+                exactFirst(text).thenBy { it.stage != stage }.thenBy { !it.needsServices }.then(workOrder(urgent)),
+            )
+            val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+            TicketList(
+                found, PaddingValues(start = Gutter, end = Gutter, top = 14.dp, bottom = maxOf(14.dp, keyboard)), spot = rememberTop(text),
+                empty = {
+                    Empty(R.drawable.f_lupa, "Nada en la tienda con «${text.trim()}»", "Probá con el apellido, el teléfono o el número. O puede que ya se la hayan llevado.") {
+                        QuietButton("Buscar en las entregadas", { nav.open(FindRoute(text.trim())) }, icon = R.drawable.ic_search)
+                    }
+                },
+            ) { ticket ->
+                TicketRow(ticket, today, { nav.open(TicketRoute(ticket.id)) }, detail = "${ticket.stage.label}, ${whenReceived(ticket, today)}", footer = { NextStep(ticket) })
+            }
+            return@Column
+        }
+        if (stage != Stage.DELIVERED) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(Stage.RECEIVED, Stage.WASHING, Stage.READY).forEach { option ->
                     StageTab(option, counts[option] ?: 0, stage == option, Modifier.weight(1f)) { onStage(option) }
                 }
@@ -101,9 +129,19 @@ fun ClothesTab(stage: Stage, onStage: (Stage) -> Unit) {
                 )
             }
         } else {
+            val here = open?.filter { it.stage == stage }?.sortedWith(workOrder(urgent))
+            val bare = here.orEmpty().count { it.needsServices }
+            // Para ponerles servicios a todas de una vez, sin ir saltando las que ya tienen.
+            val only = pending && bare > 0
+            if (bare in 1 until here.orEmpty().size) {
+                Choice(
+                    if (only) "Ver todas" else "Ver solo las que no tienen servicios: $bare", only, { pending = !pending },
+                    Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 10.dp), minHeight = 50.dp,
+                )
+            }
             // Cada momento tiene su propia lista: al cambiar, se empieza desde arriba.
-            key(stage) { TicketList(
-                open?.filter { it.stage == stage }?.sortedWith(workOrder(urgent)), PaddingValues(Gutter),
+            key(stage, only) { TicketList(
+                if (only) here?.filter { it.needsServices } else here, PaddingValues(Gutter),
                 empty = {
                     when (stage) {
                         Stage.RECEIVED -> Empty(R.drawable.f_canasta, "No hay ropa por lavar", "Todo lo que se recibió ya está en camino.")
@@ -159,6 +197,7 @@ fun NextStep(ticket: Ticket) {
     val nav = LocalNav.current
     val access = LocalAccess.current
     val notices = LocalNotices.current
+    val finished = LocalFinished.current
     val prefs = LocalContainer.current.prefs
     fun move(to: Stage, said: String) = notices.attempt {
         val done = core.tickets.move(ticket, to)
@@ -167,10 +206,13 @@ fun NextStep(ticket: Ticket) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (ticket.stage) {
             Stage.RECEIVED -> if (access.can("orders.update")) {
-                QuietButton("Empezar a lavar", { move(Stage.WASHING, "lavando") }, Modifier.fillMaxWidth(), Tone.Magenta, R.drawable.f_lavadora)
+                if (ticket.needsServices) QuietButton("Poner servicios", { nav.open(AssignRoute(ticket.id)) }, Modifier.fillMaxWidth(), Tone.Magenta, R.drawable.f_mano)
+                else QuietButton("Empezar a lavar", { move(Stage.WASHING, "lavando") }, Modifier.fillMaxWidth(), Tone.Magenta, R.drawable.f_lavadora)
             }
             Stage.WASHING -> if (access.can("orders.update")) {
-                QuietButton("Ya está lista", { move(Stage.READY, "ya está lista") }, Modifier.fillMaxWidth(), Tone.Magenta, R.drawable.f_doblada)
+                QuietButton("Ya está lista", {
+                    if (ticket.needsServices) nav.open(AssignRoute(ticket.id, finish = true)) else notices.attempt { finish(core, notices, finished, ticket) }
+                }, Modifier.fillMaxWidth(), Tone.Magenta, R.drawable.f_doblada)
             }
             Stage.READY -> {
                 if (whatsappNumber(ticket.phone) != null) {
@@ -201,7 +243,7 @@ fun DeliverScreen() {
     var text by rememberSaveable { mutableStateOf("") }
     val today = LocalToday.current
     val found = open?.let { all -> match(all, text) }
-        ?.sortedWith(compareBy<Ticket> { it.stage != Stage.READY }.thenBy { it.order.orderDate })
+        ?.sortedWith(exactFirst(text).thenBy { it.stage != Stage.READY }.thenBy { it.order.orderDate })
 
     Page("¿Qué ropa se lleva?", { nav.back() }) {
         SearchBox(text, { text = it }, "Nombre o número de boleta", Modifier.padding(horizontal = Gutter))
@@ -226,8 +268,11 @@ private fun match(all: List<Ticket>, text: String): List<Ticket> {
     return all.filter { ticket ->
         val hay = (ticket.customer?.searchKey ?: "") + " " + ticket.folio.lowercase()
         words.all { it in hay }
-    }.sortedByDescending { it.folio == text.trim() }
+    }
 }
+
+/** El número completo va primero: quien escribe 104 busca la 104, no la 10433. */
+private fun exactFirst(text: String): Comparator<Ticket> = compareByDescending { it.folio == text.trim() }
 
 /** Buscar cualquier cosa: ropa de hoy, de hace meses, o un cliente. */
 @Composable
@@ -247,7 +292,7 @@ fun FindScreen(typed: String = "") {
             found = null
         } else {
             delay(120)
-            found = core.tickets.search(key).sortedBy { !it.stage.isOpen }
+            found = core.tickets.search(key).sortedWith(exactFirst(text).thenBy { !it.stage.isOpen })
         }
     }
 

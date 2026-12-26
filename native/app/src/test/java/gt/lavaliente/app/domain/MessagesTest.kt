@@ -34,7 +34,7 @@ class MessagesTest {
     private fun receipt(ticket: Ticket) = receiptMessage(ticket) { "Camisa" }
 
     @Test
-    fun `el comprobante dice que trajo, cuanto es y para que sirve`() {
+    fun `el comprobante dice que trajo y que se le hace, sin precios`() {
         assertEquals(
             """
             *Lavandería La Valiente*
@@ -45,13 +45,53 @@ class MessagesTest {
             3 Camisa
             Son 3 prendas.
 
-            Lavado por peso, 8.5 libras: Q42.50
+            Lo que le vamos a hacer:
+            Lavado por peso, 8.5 libras
 
-            *Total: Q42.50*
+            Le avisamos cuando esté lista.
             Guarde este mensaje para recoger su ropa. ¡Gracias!
             """.trimIndent(),
             receipt(ticket()),
         )
+    }
+
+    @Test
+    fun `mientras la ropa esta en la tienda el comprobante no lleva ni un precio`() {
+        for (stage in listOf(Stage.RECEIVED, Stage.WASHING)) {
+            assertFalse(Regex("Q\\d").containsMatchIn(receipt(ticket(stage))))
+        }
+    }
+
+    @Test
+    fun `recibida sin servicios no los inventa, y dice lo que dejo`() {
+        val bare = ticket().let { it.copy(order = it.order.copy(subtotal = 0, total = 0), charges = emptyList()) }
+        assertFalse("Lo que le vamos a hacer" in receipt(bare))
+        val advance = OrderPayment("p1", 1, "b1", 5000, "cash", true, null, null, morning)
+        val text = receipt(bare.copy(payments = listOf(advance)))
+        assertTrue("Dejó Q50 a cuenta." in text)
+        assertFalse("pagado" in text)
+    }
+
+    @Test
+    fun `al estar lista le dice que se le hizo y el total`() {
+        assertEquals(
+            """
+            Hola Marta, le saluda Lavandería La Valiente.
+            Su ropa ya está lista. Boleta *10501*.
+
+            Lo que le hicimos:
+            Lavado por peso, 8.5 libras
+
+            *Total: Q42.50*
+            ¡Le esperamos!
+            """.trimIndent(),
+            readyMessage(ticket(Stage.READY)),
+        )
+    }
+
+    @Test
+    fun `despues de entregada el comprobante si lleva los precios`() {
+        assertTrue("Lavado por peso, 8.5 libras: Q42.50" in receipt(ticket(Stage.DELIVERED, paid = 4250)))
     }
 
     @Test
@@ -61,9 +101,11 @@ class MessagesTest {
 
     @Test
     fun `con abono dice el saldo y ya pagada no cobra otra vez`() {
-        assertTrue("Total Q42.50, ya dejó Q20. *Saldo: Q22.50*" in receipt(ticket(paid = 2000)))
+        assertTrue("Total Q42.50, ya dejó Q20. *Saldo: Q22.50*" in readyMessage(ticket(Stage.READY, paid = 2000)))
         assertTrue("*Ya está pagado.*" in readyMessage(ticket(Stage.READY, paid = 4250)))
-        assertTrue("Le devolvemos Q7.50 al recoger" in receipt(ticket(paid = 5000)))
+        assertTrue("Le devolvemos Q7.50 al recoger" in readyMessage(ticket(Stage.READY, paid = 5000)))
+        assertTrue("Dejó Q20 a cuenta." in receipt(ticket(paid = 2000)))
+        assertTrue("*Ya está pagado.*" in receipt(ticket(paid = 4250)))
     }
 
     @Test

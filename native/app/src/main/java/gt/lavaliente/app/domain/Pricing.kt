@@ -68,7 +68,9 @@ data class PricedTicket(
     val blockers: List<String>,
 ) {
     val total: Cents get() = subtotal - discountTotal
-    val canSave: Boolean get() = blockers.isEmpty() && charges.isNotEmpty()
+    /** Sin servicios también se guarda: se recibe la ropa y después se dice qué se le hace. */
+    val canSave: Boolean get() = blockers.isEmpty()
+    val hasServices: Boolean get() = charges.isNotEmpty()
 
     companion object {
         val EMPTY = PricedTicket(emptyList(), emptyList(), 0, 0, emptyList(), emptyList())

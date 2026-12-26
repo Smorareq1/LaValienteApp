@@ -105,7 +105,14 @@ class PricingTest {
         assertEquals(listOf("Falta elegir cuál lavado por tina."), price(ChargeDraft("wash_tub", "T60")).blockers)
         assertEquals(listOf("Falta cuánto se cobra por entrega a domicilio."), price(ChargeDraft("delivery")).blockers)
         assertEquals(1, price(ChargeDraft("planchado")).blockers.size)
-        assertFalse(price().canSave)
+    }
+
+    @Test
+    fun `la ropa se puede recibir sin decir que se le hace`() {
+        val bare = price(pieces = 5)
+        assertTrue(bare.canSave)
+        assertFalse(bare.hasServices)
+        assertEquals(0, bare.total)
     }
 
     @Test

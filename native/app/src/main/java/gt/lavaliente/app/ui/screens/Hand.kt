@@ -74,6 +74,15 @@ fun HandScreen(ticketId: String) {
     if (ticket?.stage?.isOpen == true) last = ticket
     val shown = last
     when {
+        shown != null && shown.needsServices -> Page(
+            "Entregar", { nav.back() },
+            bottom = { BigButton("Poner servicios", { nav.open(AssignRoute(shown.id)) }, icon = R.drawable.f_mano) },
+        ) {
+            Empty(
+                R.drawable.f_mano, "Falta decir qué se le hizo",
+                "La ropa de ${shown.name} se recibió sin servicios, así que todavía no tiene total. Ponéselos y volvés aquí para cobrar.",
+            )
+        }
         shown != null -> Hand(shown)
         ticket == null -> Page("Entregar", { nav.back() }) { Loading() }
         else -> Page("Entregar", { nav.back() }) {

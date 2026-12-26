@@ -96,6 +96,7 @@ import gt.lavaliente.app.data.db.GarmentType
 import gt.lavaliente.app.data.db.Method
 import gt.lavaliente.app.data.db.ServiceOption
 import gt.lavaliente.app.data.db.ServiceType
+import gt.lavaliente.app.data.db.Stage
 import gt.lavaliente.app.data.db.chargeLabel
 import gt.lavaliente.app.domain.HAND_WASH
 import gt.lavaliente.app.domain.PriceBook
@@ -107,6 +108,7 @@ import gt.lavaliente.app.domain.estimate
 import gt.lavaliente.app.domain.handWashLevel
 import gt.lavaliente.app.domain.isTiered
 import gt.lavaliente.app.domain.isVariable
+import gt.lavaliente.app.domain.optionLabel
 import gt.lavaliente.app.domain.receiptMessage
 import gt.lavaliente.app.ui.LocalAccess
 import gt.lavaliente.app.ui.LocalContainer
@@ -224,14 +226,17 @@ fun ReceiveScreen(ticketId: String?, customerId: String?) {
     }
 
     // Un botón apagado sin explicación deja a cualquiera atorado: siempre se dice qué falta.
-    val problem = priced.blockers.firstOrNull() ?: serialError ?: nitProblem(draft.nit)
+    val bare = !priced.hasServices
+    val problem = priced.blockers.firstOrNull()
+        ?: "Ya está marcada como lista: tiene que decir qué se le hizo.".takeIf { bare && model.editing?.stage == Stage.READY }
+        ?: serialError ?: nitProblem(draft.nit)
     val ready = draft.hasCustomer && priced.canSave && problem == null && (draft.pays != Pays.PART || draft.advance > 0)
 
     val question = model.editing?.let { "Corregir la boleta ${it.folio}" } ?: when (step) {
         0 -> "¿De quién es la ropa?"
         1 -> "¿Qué ropa trae?"
         2 -> "¿Qué le hacemos?"
-        else -> "¿Cómo paga?"
+        else -> if (bare) "¿Deja algo de dinero?" else "¿Cómo paga?"
     }
     // Buscando a alguien, el teclado se come la pantalla: el lugar hace más falta en la lista.
     val typing = step == 0 && WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -244,7 +249,7 @@ fun ReceiveScreen(ticketId: String?, customerId: String?) {
                 answers = listOf(
                     "".takeIf { draft.hasCustomer },
                     draft.pieces.takeIf { it > 0 }?.toString(),
-                    priced.total.takeIf { priced.canSave }?.quetzales(),
+                    if (bare) "Después".takeIf { step > 2 && priced.canSave } else priced.total.takeIf { priced.canSave }?.quetzales(),
                     null,
                 ),
                 can = { it == 0 || draft.hasCustomer }, onBack = ::back, onLeave = ({ nav.back() }).takeIf { model.editing == null && step > 0 },
@@ -259,25 +264,26 @@ fun ReceiveScreen(ticketId: String?, customerId: String?) {
             })
             model.editing != null -> ({
                 if (problem != null) {
-                    val where = if (priced.blockers.isNotEmpty()) 2 else 3
+                    val where = if (priced.blockers.isNotEmpty() || bare) 2 else 3
                     Note(problem, action = if (step == where) null else ({ QuietButton("Arreglar", { model.go(where) }) }))
                 }
-                BigButton("Guardar cambios, total ${priced.total.quetzales()}", ::save, enabled = ready, busy = model.saving)
+                BigButton(if (bare) "Guardar sin servicios" else "Guardar cambios, total ${priced.total.quetzales()}", ::save, enabled = ready, busy = model.saving)
             })
             step == 1 -> ({
                 BigButton(if (draft.pieces == 0) "Seguir sin contar" else "Seguir con ${plural(draft.pieces, "prenda")}", { model.go(2) })
             })
             step == 2 -> ({
                 if (priced.blockers.isNotEmpty()) Note(priced.blockers.first())
+                // Muchas veces solo se recibe: decir qué se le hace puede esperar, y no traba a nadie.
                 BigButton(
-                    if (priced.charges.isEmpty()) "Elegí qué se le hace" else "Seguir, van ${priced.total.quetzales()}",
+                    if (bare && priced.canSave) "Poner servicios después" else "Seguir, van ${priced.total.quetzales()}",
                     { model.go(3) }, enabled = priced.canSave,
                 )
             })
             else -> ({
                 if (problem != null) Note(problem)
                 val money = model.advance(priced.total)
-                val change = model.given?.takeIf { draft.pays == Pays.ALL && draft.method == Method.CASH }?.minus(priced.total)?.takeIf { it > 0 }
+                val change = model.given?.takeIf { !bare && draft.pays == Pays.ALL && draft.method == Method.CASH }?.minus(priced.total)?.takeIf { it > 0 }
                 BigButton(
                     (if (money == null) "Guardar boleta" else "Cobrar ${money.amount.quetzales()} y guardar") +
                         if (change != null) "\nVuelto: ${change.quetzales()}" else "",
@@ -723,7 +729,10 @@ private fun NotesSheet(value: String, onClose: () -> Unit, onDone: (String) -> U
 // -- 3. Servicio ---------------------------------------------------------------------
 
 @Composable
-private fun ColumnScope.ServiceStep(model: ReceiveModel, catalog: CatalogData, book: PriceBook, priced: PricedTicket) {
+fun ColumnScope.ServiceStep(
+    model: ReceiveModel, catalog: CatalogData, book: PriceBook, priced: PricedTicket,
+    before: @Composable ColumnScope.() -> Unit = {}, after: @Composable ColumnScope.() -> Unit = {},
+) {
     val draft = model.draft
     var weighing by rememberSaveable { mutableStateOf(false) }
     var pricing by rememberSaveable { mutableStateOf<String?>(null) }
@@ -737,19 +746,25 @@ private fun ColumnScope.ServiceStep(model: ReceiveModel, catalog: CatalogData, b
         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (again.isNotEmpty() && draft.charges.isEmpty()) {
+        before()
+        // Se queda aunque ya se haya elegido algo: si se fuera, lo de abajo se movería justo al tocarlo.
+        if (again.isNotEmpty() && model.editing?.charges.isNullOrEmpty()) {
+            val on = draft.charges.containsAll(again)
             val said = again.joinToString(", ") { line ->
                 val service = book.service(line.service)!!
                 (book.option(service, line.option)?.name ?: service.name).substringBefore(" (").lowercase()
             }
-            Tile({ model.repeat(again) }, Modifier.fillMaxWidth(), Tone.MagentaSoft, Softer) {
+            Tile(
+                { model.repeat(again, !on) }, Modifier.fillMaxWidth(), Tone.MagentaSoft, Softer, role = Role.Checkbox, selected = on,
+                border = if (on) BorderStroke(2.dp, Tone.Magenta) else null,
+            ) {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconChip(R.drawable.f_reloj, Tone.Blanco, 46.dp)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text("Igual que la última vez", style = Type.Strong, color = Tone.Magenta)
                         Text(said.replaceFirstChar(Char::uppercase), style = Type.Small)
                     }
-                    Glyph(R.drawable.ic_chevron_right, Tone.Magenta, 26.dp)
+                    Glyph(if (on) R.drawable.ic_check_circle else R.drawable.ic_chevron_right, Tone.Magenta, 26.dp)
                 }
             }
         }
@@ -779,6 +794,7 @@ private fun ColumnScope.ServiceStep(model: ReceiveModel, catalog: CatalogData, b
                 }
             }
         }
+        after()
     }
 
     if (weighing) {
@@ -803,13 +819,6 @@ private fun ServicePanel(service: ServiceType, on: Boolean, content: @Composable
         Spacer(Modifier.height(10.dp))
         content()
     }
-}
-
-/** `Tina grande`, `40 min`, `5 a 9 piezas`: solo lo que distingue a una opción de otra. */
-private fun optionLabel(service: ServiceType, option: ServiceOption): String {
-    val inside = option.name.substringAfter('(', "").substringBefore(')')
-    if (inside.isNotEmpty()) return inside
-    return option.name.removePrefix(service.name).trim().ifEmpty { option.name }
 }
 
 @Composable
@@ -917,39 +926,39 @@ private fun ColumnScope.PayStep(model: ReceiveModel, book: PriceBook, priced: Pr
         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Panel(padding = PaddingValues(16.dp)) {
-            priced.charges.forEach { line ->
-                Amount(chargeLabel(line.description, line.quantity), line.amount.quetzales())
-            }
-            priced.discounts.forEach { Amount(it.description, "-${it.amount.quetzales()}", color = Tone.Verde) }
-            Rule(Modifier.padding(vertical = 8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Total", Modifier.weight(1f), style = Type.Head)
-                Text(priced.total.quetzales(), style = Type.Huge, color = Tone.Magenta)
+        val bare = !priced.hasServices
+        if (bare) {
+            Note("Todavía no lleva servicios. Se le ponen después en Ropa, y ahí sale el total.", icon = R.drawable.f_reloj, color = Tone.Cielo, soft = Tone.CieloSoft)
+        } else {
+            Panel(padding = PaddingValues(16.dp)) {
+                priced.charges.forEach { line ->
+                    Amount(chargeLabel(line.description, line.quantity), line.amount.quetzales())
+                }
+                priced.discounts.forEach { Amount(it.description, "-${it.amount.quetzales()}", color = Tone.Verde) }
+                Rule(Modifier.padding(vertical = 8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Total", Modifier.weight(1f), style = Type.Head)
+                    Text(priced.total.quetzales(), style = Type.Huge, color = Tone.Magenta)
+                }
             }
         }
 
-        val useful = book.promotions.filter { it.code in draft.promos || estimate(it, priced) > 0 }
-        useful.forEach { promotion ->
-            val on = promotion.code in draft.promos
-            Choice(
-                "${promotion.name}: -${estimate(promotion, priced).quetzales()}", on,
-                { model.change { copy(promos = if (on) promos - promotion.code else promos + promotion.code) } },
-                Modifier.fillMaxWidth(), R.drawable.f_promo,
-            )
-        }
+        // Una promoción se elige sobre lo que se le hace: sin servicios no hay a qué rebajarle.
+        if (!bare || draft.promos.isNotEmpty()) Promos(model, book, priced)
 
         if (!editing) {
-            Text("¿Cuándo paga?", style = Type.Head)
-            Choice("Paga al recoger", draft.pays == Pays.LATER, { model.change { copy(pays = Pays.LATER) } }, Modifier.fillMaxWidth(), R.drawable.f_bolsa)
+            // Sin total no hay «todo»: solo se puede dejar algo a cuenta.
+            val pays = if (bare && draft.pays == Pays.ALL) Pays.LATER else draft.pays
+            if (!bare) Text("¿Cuándo paga?", style = Type.Head)
+            Choice(if (bare) "Nada, paga al recoger" else "Paga al recoger", pays == Pays.LATER, { model.change { copy(pays = Pays.LATER) } }, Modifier.fillMaxWidth(), R.drawable.f_bolsa)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Choice("Paga todo ya", draft.pays == Pays.ALL, { model.change { copy(pays = Pays.ALL) } }, Modifier.weight(1f), R.drawable.f_listo)
+                if (!bare) Choice("Paga todo ya", pays == Pays.ALL, { model.change { copy(pays = Pays.ALL) } }, Modifier.weight(1f), R.drawable.f_listo)
                 Choice(
-                    if (draft.pays == Pays.PART && draft.advance > 0) "Deja ${draft.advance.quetzales()}" else "Deja una parte",
-                    draft.pays == Pays.PART, { typing = true }, Modifier.weight(1f), R.drawable.f_monedas,
+                    if (pays == Pays.PART && draft.advance > 0) "Deja ${draft.advance.quetzales()}" else if (bare) "Deja algo a cuenta" else "Deja una parte",
+                    pays == Pays.PART, { typing = true }, Modifier.weight(1f), R.drawable.f_monedas,
                 )
             }
-            if (draft.pays != Pays.LATER) {
+            if (pays != Pays.LATER) {
                 MethodPicker(draft.method, { model.change { copy(method = it) } })
                 when {
                     draft.method == Method.TRANSFER -> Field(
@@ -957,7 +966,7 @@ private fun ColumnScope.PayStep(model: ReceiveModel, book: PriceBook, priced: Pr
                     )
                     draft.pays == Pays.ALL -> ChangeHelper(priced.total, model.given, { model.given = it })
                 }
-                if (draft.pays == Pays.PART) {
+                if (draft.pays == Pays.PART && !bare) {
                     val left = priced.total - draft.advance
                     if (left >= 0) {
                         Text("Al recoger paga ${left.quetzales()}.", style = Type.Body, color = Tone.Gris)
@@ -979,13 +988,13 @@ private fun ColumnScope.PayStep(model: ReceiveModel, book: PriceBook, priced: Pr
         }
 
         if (!more) {
-            BackLink("Más opciones: NIT, descuento, otro día", { more = true })
+            BackLink(if (bare) "Más opciones: NIT, otro día" else "Más opciones: NIT, descuento, otro día", { more = true })
         } else {
             Field(
                 draft.nit, { value -> model.change { copy(nit = value.trim().take(14)) } }, "NIT",
                 placeholder = customer?.nit ?: "CF", capitalize = KeyboardCapitalization.Characters, action = ImeAction.Done, error = nitProblem(draft.nit),
             )
-            if (access.can("orders.manual_discount")) {
+            if (access.can("orders.manual_discount") && (!bare || draft.discount > 0)) {
                 QuietButton(
                     if (draft.discount > 0) "Descuento de ${draft.discount.quetzales()}: ${draft.discountReason}" else "Hacer un descuento",
                     { discounting = true }, Modifier.fillMaxWidth(), icon = R.drawable.f_porciento,
@@ -1003,6 +1012,20 @@ private fun ColumnScope.PayStep(model: ReceiveModel, book: PriceBook, priced: Pr
         MoneySheet("¿Cuánto deja?", { typing = false }, "Usar esta cantidad", initial = draft.advance) { model.change { copy(pays = Pays.PART, advance = it) } }
     }
     if (discounting) DiscountSheet(model, priced.subtotal) { discounting = false }
+}
+
+/** Las promociones que a esta boleta sí le rebajan algo. */
+@Composable
+fun Promos(model: ReceiveModel, book: PriceBook, priced: PricedTicket) {
+    val draft = model.draft
+    book.promotions.filter { it.code in draft.promos || estimate(it, priced) > 0 }.forEach { promotion ->
+        val on = promotion.code in draft.promos
+        Choice(
+            "${promotion.name}: -${estimate(promotion, priced).quetzales()}", on,
+            { model.change { copy(promos = if (on) promos - promotion.code else promos + promotion.code) } },
+            Modifier.fillMaxWidth(), R.drawable.f_promo,
+        )
+    }
 }
 
 @Composable
@@ -1078,6 +1101,8 @@ private fun ReceivedScreen(ticketId: String) {
                     Fact(if (ticket.pieces == 1) "Prenda" else "Prendas", "${ticket.pieces}", Tone.Tinta, Modifier.weight(1f))
                 }
                 when {
+                    ticket.needsServices && ticket.paid > 0 -> Fact("Dejó a cuenta", ticket.paid.quetzales(), Tone.Verde, Modifier.weight(1f))
+                    ticket.needsServices -> Fact("Servicios", "Después", Tone.Cielo, Modifier.weight(1f))
                     ticket.balance <= 0 -> Fact("Ya pagó", ticket.paid.quetzales(), Tone.Verde, Modifier.weight(1f))
                     ticket.paid > 0 -> Fact("Debe, dejó ${ticket.paid.quetzales()}", ticket.balance.quetzales(), Tone.Ambar, Modifier.weight(1f))
                     else -> Fact("Paga al recoger", ticket.balance.quetzales(), Tone.Ambar, Modifier.weight(1f))

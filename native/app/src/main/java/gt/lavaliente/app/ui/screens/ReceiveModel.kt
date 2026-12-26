@@ -176,6 +176,7 @@ class ReceiveModel(private val core: Core, private val prefs: Prefs, private val
             discount = manual.sumOf { it.amount },
             discountReason = manual.firstOrNull()?.description.orEmpty(),
         )
+        if (charges.isEmpty()) customerChanged(ticket.order.customerId)
     }
 
     fun change(block: TicketDraft.() -> TicketDraft) {
@@ -191,7 +192,7 @@ class ReceiveModel(private val core: Core, private val prefs: Prefs, private val
     // -- cliente ---------------------------------------------------------------
 
     private fun customerChanged(id: String) {
-        viewModelScope.launch { last = core.tickets.lastOf(id)?.takeIf { it.charges.isNotEmpty() && it.id != ticketId } }
+        viewModelScope.launch { last = core.tickets.lastOf(id, except = ticketId ?: draft.ticketId) }
     }
 
     /** La pantalla pudo quedarse abierta desde anoche: el día es el de quien llega. */
@@ -274,7 +275,11 @@ class ReceiveModel(private val core: Core, private val prefs: Prefs, private val
         }
     }
 
-    fun repeat(lines: List<DraftCharge>) = change { copy(charges = lines) }
+    /** Ponerlo, o quitarlo si ya estaba. Lo que se haya elegido de otros servicios no se toca. */
+    fun repeat(lines: List<DraftCharge>, on: Boolean) = change {
+        val same = lines.map { it.service }.toSet()
+        copy(charges = if (on) charges.filterNot { it.service in same } + lines else charges - lines.toSet())
+    }
 
     // -- cuenta ------------------------------------------------------------------
 

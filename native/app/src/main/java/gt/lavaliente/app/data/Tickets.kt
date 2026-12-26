@@ -65,7 +65,9 @@ class Tickets(
     fun delivered(limit: Int = 60): Flow<List<Ticket>> = db.tickets().delivered(limit)
     fun ofCustomer(id: String): Flow<List<Ticket>> = db.tickets().ofCustomer(id)
     fun owing(): Flow<List<Ticket>> = db.tickets().owing()
-    suspend fun lastOf(customerId: String): Ticket? = db.tickets().lastOf(customerId)
+
+    /** La última de esta persona que sí dice qué se le hizo, para repetirlo. */
+    suspend fun lastOf(customerId: String, except: String): Ticket? = db.tickets().lastOf(customerId, except)
     suspend fun search(normalizedText: String): List<Ticket> =
         db.tickets().search(normalizedText, normalizedText.toIntOrNull() ?: 0)
 

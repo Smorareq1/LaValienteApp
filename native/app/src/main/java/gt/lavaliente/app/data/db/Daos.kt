@@ -65,9 +65,10 @@ interface TicketDao {
 
     @Transaction
     @Query(
-        "SELECT * FROM orders WHERE customerId = :customerId AND status != 'cancelled' ORDER BY createdAt DESC LIMIT 1",
+        "SELECT * FROM orders WHERE customerId = :customerId AND id != :except AND status != 'cancelled' " +
+            "AND EXISTS (SELECT 1 FROM order_charge c WHERE c.orderId = orders.id) ORDER BY createdAt DESC LIMIT 1",
     )
-    suspend fun lastOf(customerId: String): Ticket?
+    suspend fun lastOf(customerId: String, except: String): Ticket?
 
     /** Entregado y sin terminar de pagar. */
     @Transaction

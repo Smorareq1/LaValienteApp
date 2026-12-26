@@ -81,6 +81,7 @@ fun TicketScreen(ticketId: String, pay: Boolean = false) {
     val access = LocalAccess.current
     val notices = LocalNotices.current
     val context = LocalContext.current
+    val finished = LocalFinished.current
     // Una lista de cero o una: vacía es «ya no existe», y sin lista es «todavía no se ha leído».
     val found = remember(ticketId) { core.tickets.one(ticketId).map(::listOfNotNull) }.live(core.tickets.known(ticketId)?.let(::listOf)).value
     val ticket = found?.firstOrNull()
@@ -103,17 +104,25 @@ fun TicketScreen(ticketId: String, pay: Boolean = false) {
     val stuck = outbox.firstOrNull { it.rootId == ticket.id && it.state == "stuck" }
     val already by remember(ticket.id) { core.tickets.changeGiven(ticket) }.live(0L)
 
-    fun move(to: Stage) = notices.attempt {
-        val done = core.tickets.move(ticket, to)
-        notices.done("Boleta ${ticket.folio}: ${to.label.lowercase()}", done.undo)
+    val canAssign = ticket.needsServices && access.can("orders.update")
+
+    fun move(to: Stage) {
+        if (to == Stage.READY && ticket.needsServices) return nav.open(AssignRoute(ticket.id, finish = true))
+        notices.attempt {
+            if (to == Stage.READY) return@attempt finish(core, notices, finished, ticket)
+            val done = core.tickets.move(ticket, to)
+            notices.done("Boleta ${ticket.folio}: ${to.label.lowercase()}", done.undo)
+        }
     }
 
     Page(
         "Boleta ${ticket.folio}", { nav.back() },
         trailing = { ticket.phone?.let { phone -> IconAction(R.drawable.f_llamar, "Llamar a ${ticket.name}", Tone.Cielo) { context.dial(phone) } } },
-        bottom = if (!stage.isOpen || !access.can("orders.deliver")) null else ({
-            BigButton("Entregar", { nav.open(HandRoute(ticket.id)) }, icon = R.drawable.ic_check)
-        }),
+        bottom = when {
+            canAssign -> ({ BigButton("Poner servicios", { nav.open(AssignRoute(ticket.id)) }, icon = R.drawable.f_mano) })
+            stage.isOpen && access.can("orders.deliver") -> ({ BigButton("Entregar", { nav.open(HandRoute(ticket.id)) }, icon = R.drawable.ic_check) })
+            else -> null
+        },
     ) {
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 28.dp),
@@ -157,17 +166,22 @@ fun TicketScreen(ticketId: String, pay: Boolean = false) {
             }
 
             Panel(padding = PaddingValues(16.dp)) {
-                ticket.charges.forEach { line ->
-                    Amount(chargeLabel(line.description, line.quantity), line.amount.quetzales())
+                if (ticket.needsServices) {
+                    Text("Sin servicios todavía", style = Type.Head)
+                    Text("El total sale cuando se diga qué se le hace.", style = Type.Small, color = Tone.Gris)
+                } else {
+                    ticket.charges.forEach { line ->
+                        Amount(chargeLabel(line.description, line.quantity), line.amount.quetzales())
+                    }
+                    ticket.discounts.forEach { Amount(it.description, "-${it.amount.quetzales()}", color = Tone.Verde) }
+                    Rule(Modifier.padding(vertical = 8.dp))
+                    Amount("Total", ticket.order.total.quetzales(), strong = true)
                 }
-                ticket.discounts.forEach { Amount(it.description, "-${it.amount.quetzales()}", color = Tone.Verde) }
-                Rule(Modifier.padding(vertical = 8.dp))
-                Amount("Total", ticket.order.total.quetzales(), strong = true)
                 ticket.payments.sortedBy { it.paidAt }.forEach { payment ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Amount(
                             "${if (payment.isAdvance) "Dejó" else "Pagó"} ${Days.of(payment.paidAt).said(today)}, ${Method.of(payment.method).label.lowercase()}",
-                            "-${payment.amount.quetzales()}", Modifier.weight(1f),
+                            (if (ticket.needsServices) "" else "-") + payment.amount.quetzales(), Modifier.weight(1f),
                         )
                         if (Days.of(payment.paidAt) == today && access.can("orders.collect_payment") && stage != Stage.CANCELLED) {
                             IconAction(R.drawable.ic_close, "Quitar este pago", Tone.Rojo) { voiding = payment }
@@ -175,7 +189,7 @@ fun TicketScreen(ticketId: String, pay: Boolean = false) {
                     }
                 }
                 if (already > 0) Amount("Se le dio de vuelto", already.quetzales())
-                if (stage != Stage.CANCELLED) {
+                if (stage != Stage.CANCELLED && !ticket.needsServices) {
                     val refund = -ticket.balance - already
                     when {
                         ticket.balance > 0 -> Amount("Debe", ticket.balance.quetzales(), strong = true, color = Tone.Ambar)
@@ -309,9 +323,14 @@ private fun MessageSheet(ticket: Ticket, onClose: () -> Unit) {
     val core = LocalCore.current
     val prefs = LocalContainer.current.prefs
     Sheet("¿Qué le querés mandar?", onClose) {
-        WhatsAppButton("El comprobante", ticket.phone, { receiptMessage(ticket, core.catalog::garmentName) }, Modifier.fillMaxWidth(), onClose)
-        if (ticket.stage == Stage.READY) {
-            WhatsAppButton("Que su ropa ya está lista", ticket.phone, { readyMessage(ticket) }, Modifier.fillMaxWidth()) {
+        // Lista ya no es «el comprobante»: lo que toca es decirle qué se le hizo y cuánto es.
+        if (ticket.stage != Stage.READY) {
+            WhatsAppButton(
+                if (ticket.stage.isOpen) "Que recibimos su ropa, sin precios" else "El comprobante, con lo que pagó",
+                ticket.phone, { receiptMessage(ticket, core.catalog::garmentName) }, Modifier.fillMaxWidth(), onClose,
+            )
+        } else {
+            WhatsAppButton("Que ya está lista, con el total", ticket.phone, { readyMessage(ticket) }, Modifier.fillMaxWidth()) {
                 prefs.markNotified(ticket.id)
                 onClose()
             }

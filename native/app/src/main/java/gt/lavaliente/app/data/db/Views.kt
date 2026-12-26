@@ -65,6 +65,10 @@ data class Ticket(
     }
     val day: LocalDate get() = Days.parse(order.orderDate)
     fun age(today: LocalDate): Int = Days.between(day, today)
+
+    /** Se recibió la ropa y todavía nadie ha dicho qué se le hace: no tiene total,
+     *  y un cero no quiere decir que ya esté pagada. */
+    val needsServices: Boolean get() = charges.isEmpty() && stage.isOpen
 }
 
 /** Un pago con lo necesario para nombrarlo en la lista de la caja. */
